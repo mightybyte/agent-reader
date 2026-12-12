@@ -101,13 +101,13 @@ impl Summarize for Nix {
                 ItemKind::Attr => counts.0 += 1,
                 ItemKind::LetBinding => counts.1 += 1,
                 ItemKind::Inherit => counts.2 += 1,
-                ItemKind::Import => counts.3 += 1,
+                ItemKind::Include => counts.3 += 1,
                 _ => {}
             }
             // `--no-noise` drops the two low-signal kinds: what a file pulls in
             // and what it inherits are setup, not structure. Same contract as
             // the Haskell and JavaScript summarizers' import sections.
-            if matches!(decl.kind, ItemKind::Import | ItemKind::Inherit) && !opts.include_noise {
+            if matches!(decl.kind, ItemKind::Include | ItemKind::Inherit) && !opts.include_noise {
                 continue;
             }
             if !opts.wants_kind(decl.kind) {
@@ -525,7 +525,7 @@ impl Ctx<'_> {
                         // covering the beginning of that line, and two items
                         // sharing a span say less than one nested in the other.
                         _ => out.push(Decl::new(
-                            ItemKind::Import,
+                            ItemKind::Include,
                             label,
                             Span::new(line_start(mb, i), le),
                             0,
@@ -1102,9 +1102,9 @@ mod tests {
             shape(src),
             vec![
                 (ItemKind::Attr, "imports".to_owned(), 0),
-                (ItemKind::Import, "./b.nix".to_owned(), 0),
+                (ItemKind::Include, "./b.nix".to_owned(), 0),
                 (ItemKind::Attr, "x".to_owned(), 0),
-                (ItemKind::Import, "./c.nix".to_owned(), 0),
+                (ItemKind::Include, "./c.nix".to_owned(), 0),
             ]
         );
     }
@@ -1115,7 +1115,7 @@ mod tests {
         // which the crate forbids; grouping keeps the pair addressable.
         let src = "{\n  x = [ (import ./a.nix) (import ./b.nix) ];\n}\n";
         let all = decls(src);
-        let includes: Vec<&Decl> = all.iter().filter(|d| d.kind == ItemKind::Import).collect();
+        let includes: Vec<&Decl> = all.iter().filter(|d| d.kind == ItemKind::Include).collect();
         assert_eq!(includes.len(), 1);
         assert_eq!(includes[0].label, "./a.nix, ./b.nix");
     }
@@ -1169,7 +1169,7 @@ mod tests {
             shape("let\n  pkgs = import <nixpkgs> { };\nin\n{\n  x = 1;\n}\n"),
             vec![
                 (ItemKind::LetBinding, "pkgs".to_owned(), 0),
-                (ItemKind::Import, "<nixpkgs>".to_owned(), 0),
+                (ItemKind::Include, "<nixpkgs>".to_owned(), 0),
                 (ItemKind::Attr, "x".to_owned(), 0),
             ]
         );

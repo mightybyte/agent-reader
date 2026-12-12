@@ -6,12 +6,15 @@
 # contents are shell, where every `#` is string content rather than a comment.
 let
   cfg = config.services.agr;
+  # `import ./default.nix` is the include shape the issue names, so the fixture
+  # carries one: a real module composes its package out of its own files.
+  packageSrc = import ./default.nix;
   inherit (lib) mkIf mkOption types;
 
   agrPackage = pkgs.stdenv.mkDerivation {
     pname = "agr";
     version = "0.1.0";
-    src = ./.;
+    src = packageSrc;
 
     installPhase = ''
       runHook preInstall
