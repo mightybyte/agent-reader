@@ -23,6 +23,15 @@ pub struct Mask {
     /// erased. Recording the spans lets a summarizer read the original bytes
     /// back without re-scanning.
     literals: Vec<Span>,
+    /// Spans of leading trivia: the comment and attribute lines that belong to
+    /// the declaration *below* them rather than to themselves.
+    ///
+    /// Only the Rust masker fills this. `/// A session.` and
+    /// `#[derive(Debug)]` are printed on their own lines but describe the item
+    /// that follows, so the summarizer folds their lines into that item's span.
+    /// The comments are blanked, so their positions cannot be recovered from the
+    /// masked text — this is the side channel that keeps them.
+    trivia: Vec<Span>,
 }
 
 impl Mask {
@@ -41,6 +50,13 @@ impl Mask {
     /// fill this; Haskell and the no-op mask leave it empty.
     pub fn literals(&self) -> &[Span] {
         &self.literals
+    }
+
+    /// Spans of leading trivia (doc comments and attributes), in file order.
+    ///
+    /// Only the Rust masker fills this; every other format leaves it empty.
+    pub fn trivia(&self) -> &[Span] {
+        &self.trivia
     }
 
     /// Build a mask for Haskell source.
