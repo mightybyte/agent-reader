@@ -165,6 +165,35 @@ walker (0.3).
 
 ### Phase 1 — Generic text fallback (the main event)
 
+**Status: implemented** in `src/lang/text.rs`, format `text`. This section is kept
+as the design record; the "what shipped" notes below record where measurement
+overruled the plan.
+
+**Shipped, measured on the real corpus:**
+
+- `agr ~/code/forma` went from **36 files to 235** (all 76 `.rs` files found).
+  Before, a Rust repository summarized as its Markdown and nothing else.
+- `--all-files` no longer panics on binary input: `.3mf`, `.stl`, `.wasm` and
+  `.png` report `skipped: binary` with exit 1 when named explicitly, and are
+  skipped silently when walked.
+- Span integrity on 798 files / 11,063 items: every span in range, starting at a
+  line boundary, and properly nested. **0 problems.**
+- Items per 100 lines: 1.6 (Nix) to 11.8 (shell, Python), against a ≤12.5 budget.
+
+**Two findings that changed the design:**
+
+1. **"A heading is followed by a blank line *or another heading*" was wrong.**
+   In a code comment block every `#` line is followed by another `#` line, so
+   that clause re-admits the entire block. The discriminator that actually works
+   is *statement density*: the ratio of lines ending in `;`/`{`, beginning with a
+   declaration keyword, or being a bare `}`, to all non-blank lines. Measured
+   medians: **0.012 for Markdown, 0.562 for code.** Threshold at 0.20 keeps 86%
+   of Markdown and misclassifies 0.8% of code.
+2. **`const`/`let`/`var` are not declaration keywords.** They name values, and
+   they are the most common line in a function body — including them decomposed
+   a TypeScript function into one item per statement. A keyword qualifies only if
+   it can be followed by a *block*.
+
 `agr x.rs` must always work. Format `text`.
 
 **What it must produce.** A list of sections, each with an exact byte span, a

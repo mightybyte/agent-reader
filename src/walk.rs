@@ -57,6 +57,24 @@ impl Default for WalkOptions {
     }
 }
 
+/// Read the head of a file and ask whether it looks like text.
+///
+/// Returns `true` when the file cannot be opened: an unreadable file is not
+/// evidence of binary, and the reader downstream will report the real error.
+/// Reading only the first 8 KiB keeps the walk cheap — this runs per file.
+fn looks_like_text_file(path: &Path) -> bool {
+    use std::io::Read as _;
+    let Ok(mut f) = fs::File::open(path) else {
+        return true;
+    };
+    let mut buf = [0u8; 8192];
+    let n = match f.read(&mut buf) {
+        Ok(n) => n,
+        Err(_) => return true,
+    };
+    crate::summarize::looks_like_text(&buf[..n])
+}
+
 /// Expand `paths` into the files to summarize.
 ///
 /// Regular files pass through untouched (including `-`); directories are
@@ -114,7 +132,14 @@ fn walk(dir: &Path, opts: &WalkOptions, out: &mut Vec<PathBuf>) {
                 if hidden {
                     continue;
                 }
-                if opts.include_unknown || crate::summarize::detect_by_path(&child).is_some() {
+                // A recognised extension, an explicit opt-in, or a plausibly
+                // textual file. The last clause is what lets `agr dir/` find the
+                // Rust, TypeScript, Python and Nix files it used to skip — while
+                // still ignoring PNGs and archives.
+                if opts.include_unknown
+                    || crate::summarize::detect_by_path(&child).is_some()
+                    || looks_like_text_file(&child)
+                {
                     out.push(child.clone());
                 }
             }
@@ -141,7 +166,10 @@ mod tests {
         fs::write(dir.join("a.hs"), "module A where\n").unwrap();
         fs::write(dir.join("b.md"), "# B\n").unwrap();
         fs::write(dir.join("c.txt"), "log\n").unwrap();
-        fs::write(dir.join("skip.exe"), "bin\n").unwrap();
+        // A NUL byte makes this genuinely binary, which is what the walk filter
+        // is for. (A file merely *called* `.exe` but containing text now walks:
+        // the fallback can summarize it, and skipping it silently was the bug.)
+        fs::write(dir.join("skip.exe"), b"\x7fELF\x00\x01\x02\x00\x00\x00").unwrap();
 
         let got = expand(std::slice::from_ref(&dir), &WalkOptions::default());
         let names: Vec<&str> = got
@@ -149,6 +177,38 @@ mod tests {
             .map(|p| p.file_name().unwrap().to_str().unwrap())
             .collect();
         assert_eq!(names, vec!["a.hs", "b.md", "c.txt"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn walks_unknown_text_extensions() {
+        // The point of the fallback: a Rust repo must not walk as only its
+        // Markdown. `lib.rs` has no recognised summarizer but is plainly text.
+        let dir = tmpdir("unknown-text");
+        fs::write(dir.join("lib.rs"), "fn main() {}\n").unwrap();
+        fs::write(dir.join("app.py"), "def f():\n    pass\n").unwrap();
+        fs::write(dir.join("Dockerfile"), "FROM scratch\n").unwrap();
+
+        let got = expand(std::slice::from_ref(&dir), &WalkOptions::default());
+        let names: Vec<&str> = got
+            .iter()
+            .map(|p| p.file_name().unwrap().to_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["Dockerfile", "app.py", "lib.rs"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn skips_binary_extensions() {
+        let dir = tmpdir("binary");
+        fs::write(dir.join("icon.png"), b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR").unwrap();
+        fs::write(dir.join("ok.rs"), "fn main() {}\n").unwrap();
+        let got = expand(std::slice::from_ref(&dir), &WalkOptions::default());
+        let names: Vec<&str> = got
+            .iter()
+            .map(|p| p.file_name().unwrap().to_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["ok.rs"]);
         let _ = fs::remove_dir_all(&dir);
     }
 

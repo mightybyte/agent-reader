@@ -240,10 +240,17 @@ fn run() -> Result<ExitCode> {
         };
 
         let Some(summarizer) = summarizer else {
-            eprintln!(
-                "agr: {}: unrecognized format (pass --format-type to force one)",
-                source.display_name()
-            );
+            // Detection only returns `None` now when the file is not plausible
+            // text, or when an explicitly forced format could not be honoured.
+            // Both are reported as a skip, never as a crash and never as an
+            // empty success: "we did not read it" and "it has no structure" are
+            // different answers and the caller must be able to tell them apart.
+            let reason = if summarize::looks_like_text(source.raw_bytes()) {
+                "unrecognized format (pass --format-type to force one)"
+            } else {
+                "skipped: binary"
+            };
+            eprintln!("agr: {}: {reason}", source.display_name());
             any_error = true;
             continue;
         };

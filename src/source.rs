@@ -253,6 +253,16 @@ impl Source {
         self.raw.len()
     }
 
+    /// The raw file bytes, as read from disk.
+    ///
+    /// This is the coordinate space every [`Span`] indexes. Exposed so that
+    /// format detection can ask byte-level questions (is this text?) without
+    /// going through the decoded copy, which is longer than the file whenever
+    /// the file is not valid UTF-8.
+    pub fn raw_bytes(&self) -> &[u8] {
+        &self.raw
+    }
+
     pub fn line_count(&self) -> usize {
         self.line_starts.len()
     }
