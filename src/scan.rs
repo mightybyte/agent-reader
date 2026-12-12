@@ -1012,9 +1012,10 @@ fn rust_literal_at(src: &[u8], i: usize) -> Option<(usize, usize, RustLiteral)> 
         }
         let body = k + 1;
         let mut p = body;
+        let mut resync: Option<usize> = None;
         while p < n {
-            if src[p] == b'\n' && rust_resync(src, p + 1) {
-                return Some((i, p, RustLiteral::Raw));
+            if src[p] == b'\n' && resync.is_none() && rust_resync(src, p + 1) {
+                resync = Some(p);
             }
             if src[p] != b'"' {
                 p += 1;
@@ -1031,28 +1032,34 @@ fn rust_literal_at(src: &[u8], i: usize) -> Option<(usize, usize, RustLiteral)> 
             p += 1 + h;
         }
         // Unterminated. A raw string may legally contain newlines, so the only
-        // recovery point is a column-0 declaration; see [`rust_resync`].
-        return Some((i, n, RustLiteral::Raw));
+        // recovery point is the first column-0 declaration; see [`rust_resync`]
+        // and [`rust_quoted`] for why that point is a fallback rather than a
+        // stop condition.
+        return Some((i, resync.unwrap_or(n), RustLiteral::Raw));
     }
 
     if src.get(j) != Some(&b'"') {
         return None;
     }
     let mut p = j + 1;
+    let mut resync: Option<usize> = None;
     while p < n {
         match src[p] {
             b'\\' => p = (p + 2).min(n),
             b'"' => return Some((i, p + 1, RustLiteral::Quoted)),
-            // A Rust string may contain newlines — SQL, JSON fixtures and
-            // `format!` templates all do — so a newline is not an error. It is,
-            // however, where an *unterminated* string can be caught: a line at
-            // column 0 that opens a declaration cannot be string content. See
-            // [`rust_resync`].
-            b'\n' if rust_resync(src, p + 1) => return Some((i, p, RustLiteral::Quoted)),
+            // A Rust string may contain newlines — SQL, JSON fixtures, and a
+            // test's expected output all do — so a newline never ends one. But a
+            // column-0 declaration keyword is where an *unterminated* string
+            // should stop, so the first such line is remembered and used only if
+            // the literal never closes. See [`rust_resync`].
+            b'\n' if resync.is_none() && rust_resync(src, p + 1) => {
+                resync = Some(p);
+                p += 1;
+            }
             _ => p += 1,
         }
     }
-    Some((i, n, RustLiteral::Quoted))
+    Some((i, resync.unwrap_or(n), RustLiteral::Quoted))
 }
 
 /// Keywords that can only begin a declaration, used to resynchronise out of an
@@ -1226,6 +1233,27 @@ mod tests {
         let m = Mask::rust(src);
         assert!(m.masked().contains("fn f(attr: char)"), "{}", m.masked());
         assert!(m.masked().contains("fn real"), "{}", m.masked());
+    }
+
+    #[test]
+    fn rust_a_terminated_multiline_string_keeps_its_fixture_code() {
+        // A string whose *content* is Rust source is common in tests. The
+        // column-0 resync point must not truncate a literal that does close:
+        // doing so ends the string early and scans the rest of the expected
+        // output as real code, which mis-nests every bracket after it.
+        let src = "fn t() {\n    let s = \"\\nfn fake() {}\nfn fake2() {}\n\";\n    assert!(s.len() > 0);\n}\nfn real() {}\n";
+        let m = Mask::rust(src);
+        assert!(!m.masked().contains("fake"), "the literal leaked: {}", m.masked());
+        assert!(m.masked().contains("fn real"), "{}", m.masked());
+    }
+
+    #[test]
+    fn rust_an_unterminated_string_resyncs_at_a_column0_declaration() {
+        // The other direction: a string that never closes must not blank the
+        // rest of the module, so the first column-0 declaration ends it.
+        let src = "fn a() {\n    let s = \"open\n\nfn after_the_break() {}\n";
+        let m = Mask::rust(src);
+        assert!(m.masked().contains("fn after_the_break"), "{}", m.masked());
     }
 
     #[test]
