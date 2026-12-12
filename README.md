@@ -51,7 +51,7 @@ ci.log (ci-log) 545210 lines, 5 items
 | `gha-job` | content: `##[group]` steps + Actions framing, no run header | failed steps, errors, warnings, failures |
 | `ci-log` | `.log`, `.out`, `.txt`, content | errors, warnings, test failures, sections, notes |
 | `javascript` | `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts` | interfaces, type aliases, enums, classes and their methods, functions, module-level `const`/`let`/`var`, namespaces, ambient `declare` blocks, `export` re-exports, the import block |
-| `nix` | `.nix` | attributes of the file's attribute set (dotted paths flattened), `let` bindings nested under the attribute that owns them, `inherit` runs, `import ./x.nix` includes, the file-level argument set folded into the first item |
+| `nix` | `.nix` | attributes of the file's attribute set (dotted paths flattened, `extras.attr` holding the path), `let` bindings as `const` nested under the attribute that owns them, `inherit` runs as `attr` with `extras.inherit`, `import ./x.nix` as `import`, the file-level argument set folded into the first item |
 | `markdown` | `.md`, `.markdown`, `.mdx`, content | headings |
 
 Detection is extension first, then content sniffing, so extension-less logs and
@@ -378,12 +378,22 @@ indents are siblings either way.
 | `description = "…";` | `attr` `description` |
 | `inputs.nixpkgs.url = "…";` | `attr` `inputs.nixpkgs.url` (the path flattened) |
 | `inputs = { nixpkgs.url = "…"; }` | the same, one level in |
-| `outputs = { self }: let … in { … };` | `attr` `outputs`, with its `let` bindings and its result set's attributes nested one level in |
-| `inherit a b;` | `inherit`, consecutive lines grouped |
-| `import ./x.nix` | `include`, labelled `./x.nix` |
+| `outputs = { self }: let … in { … };` | `attr` `outputs`, with its `let` bindings (`const`) and its result set's attributes nested one level in |
+| `inherit a b;` | `attr` with `extras.inherit = true`, consecutive lines grouped into one item and labelled `a, b` |
+| `import ./x.nix` | `import`, labelled `./x.nix` |
 | `{ config, pkgs, ... }:` at the head | folded into the item that follows, as a Haskell signature folds into its definition |
 
-Two decisions worth stating because the alternative looks reasonable:
+Nix needs **one** new item kind. It is the only language in the tool where the
+declaration form is uniform — there is exactly one: an attribute. So `attr` is
+the one addition to [`ItemKind`], and everything else is reported through the
+vocabulary that already exists: a `let` binding is a `const` (its nearest
+relative: a named local), an `import ./x.nix` is an `import` (which is what it
+meant already), and an `inherit` is an `attr` carrying `extras.inherit = true`.
+A `let` binding therefore prints under `-- const`; that is a small cosmetic
+mismatch and is noted here rather than fixed by renaming a kind the TypeScript
+summarizer already ships under.
+
+Two further decisions worth stating because the alternative looks reasonable:
 
 - **A nested set is one item plus its members, not both.** `inputs = { … }` keeps
   its own item *and* the flattened `inputs.*` children, because the issue names

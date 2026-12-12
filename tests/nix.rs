@@ -270,6 +270,71 @@ fn a_with_or_assert_body_is_summarized() {
     }
 }
 
+/// **The two selector forms the review asked for.**
+///
+/// `-k attr -x outputs` is the issue's shorthand, read as "filter to
+/// attributes, then select by label" — that is the only reading under which it
+/// is a coherent command, and it is what the CLI does. The second form selects
+/// a single leaf of a nested set by its flattened dotted path, through the
+/// `attr` extra, which a label alone cannot do unambiguously (`nixpkgs.url`
+/// appears under `inputs` and could appear elsewhere).
+#[test]
+fn both_selector_forms_resolve() {
+    use agent_reader::select;
+
+    let kinds = |s: &str| ItemKind::ALL.iter().copied().find(|k| k.as_str() == s);
+
+    // `-k attr` then `-x outputs`: exactly one item, and it is the attribute.
+    let opts = SummaryOptions {
+        kinds: vec![ItemKind::Attr],
+        ..Default::default()
+    };
+    let (summary, source) = summarize("nix/flake.nix", &opts);
+    let sels = select::parse_list("outputs", kinds).expect("selector parses");
+    let hits = select::resolve(&sels, &summary);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].1.kind, ItemKind::Attr);
+    let text = source.slice(hits[0].1.span);
+    assert!(text.contains("craneLib"), "the nested let must be in the span");
+    assert!(text.contains("devShells.default"), "{text:?}");
+
+    // `-x attr:inputs.nixpkgs.url` on the unfiltered summary.
+    let (summary, source) = summarize_default("nix/flake.nix");
+    let sels = select::parse_list("attr:inputs.nixpkgs.url", kinds).expect("selector parses");
+    let hits = select::resolve(&sels, &summary);
+    assert_eq!(hits.len(), 1, "one leaf, selected by its dotted path");
+    assert_eq!(
+        source.slice(hits[0].1.span).trim(),
+        "nixpkgs.url = \"github:NixOS/nixpkgs/nixos-unstable\";"
+    );
+}
+
+/// The `attr` extra carries the flattened path on every *named* item, so the
+/// selector above works for a `let` binding as well as an attribute.
+///
+/// An `inherit` run is excluded, and deliberately: it names several attributes
+/// at once (`inherit a b;` brings both into scope), so there is no single path
+/// for the extra to hold. Its label lists the names, and `-x inherit:true`
+/// selects the run.
+#[test]
+fn every_named_item_carries_its_path() {
+    let (summary, _) = summarize_default("nix/flake.nix");
+    let mut checked = 0;
+    for item in summary.items.iter().filter(|i| {
+        matches!(i.kind, ItemKind::Attr | ItemKind::Variable)
+            && i.extras.get("inherit").map(String::as_str) != Some("true")
+    }) {
+        assert_eq!(
+            item.extras.get("attr").map(String::as_str),
+            Some(item.label.as_str()),
+            "{:?} is missing its `attr` extra",
+            item.label
+        );
+        checked += 1;
+    }
+    assert!(checked > 5, "the fixture must have attributes to check");
+}
+
 /// **Acceptance 3a — dotted paths are flattened into the label.**
 #[test]
 fn dotted_paths_are_one_label() {
