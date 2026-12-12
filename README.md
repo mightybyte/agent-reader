@@ -1,0 +1,365 @@
+# Agent Reader
+
+**See what is in a file before it costs you the whole file.**
+
+Agent Reader is the drop-in replacement for a harness's `FILE_READ`: instead of
+dumping a file into the context window, it returns the file's structure —
+labelled items with exact line numbers and byte offsets — and lets the reader
+jump straight to the part that matters.
+
+The binary is `agr`. The point is not to describe a file; it is to make a file
+navigable without loading it.
+
+```
+$ agr src/Servant/API/Verbs.hs
+src/Servant/API/Verbs.hs (haskell) 225 lines, 52 items
+  language=haskell
+  [29 type, 9 instance, 6 import, 4 pragma, 2 data, 1 module, 1 class]
+
+-- module
+   6-10  Servant.API.Verbs
+-- data
+  36-37  Verb
+  42-43  NoContentVerb
+-- type
+    56  Get
+    59  Post
+    62  Put
+```
+
+```
+$ agr -s error ci.log
+ci.log (ci-log) 545210 lines, 5 items
+  errors=106  warnings=4941  unique_errors=78  log_kind=cabal
+  [5 error]
+
+-- error
+ 15142  [transcript] writer daemon died: Cannot decode byte '\x8b': Invalid UTF-8 stream
+ 15143  transcript error: transcript writer daemon died during write (turn)  (x14)
+```
+
+## Formats
+
+| Format | Detected by | Items |
+| --- | --- | --- |
+| `haskell` | `.hs`, `.lhs`, `.hs-boot`, `.hsig`, content | modules, pragmas, imports, data/newtype/type/family/class/instance, functions, signatures, fixities, pattern synonyms, foreign imports |
+| `gha` | content: run header + `JOB LOG:` sections | jobs, failed steps, errors, warnings, failures, run header |
+| `gha-job` | content: `##[group]` steps + Actions framing, no run header | failed steps, errors, warnings, failures |
+| `ci-log` | `.log`, `.out`, `.txt`, content | errors, warnings, test failures, sections, notes |
+| `markdown` | `.md`, `.markdown`, `.mdx`, content | headings |
+
+Detection is extension first, then content sniffing, so extension-less logs and
+misnamed files still work.
+
+## GitHub Actions: three document shapes
+
+An Actions log is not one thing. It comes in three shapes, and collapsing them
+loses the structure that makes it readable:
+
+| Shape | Identified by | Structure comes from |
+| --- | --- | --- |
+| **run** | run header block, `JOB LOG:` sections | the job list |
+| **job log** | `##[group]` steps + Actions framing, no header | the step groups |
+| **step output** | timestamped `##[group]` markers | falls back to `ci-log` |
+
+A generic log summarizer flattens a run log into a line stream. On a real
+6,151-line run log that produced:
+
+```
+[70 section, 1 error]
+-- error
+ 2746  Process completed with exit code 2.
+```
+
+That leads with "Operating System" and "GITHUB_TOKEN Permissions", and the one
+error it reports is the least informative line in the file. The actual failure
+— `DRIFT: frontend/e2e/fixtures/seal.css is not a copy of ...` — was missed
+entirely. The run summarizer instead emits a tree:
+
+```
+ci-1283.log (gha) 6152 lines, 16 items
+  conclusion=failure  failure_reason=drift: frontend/e2e/fixtures/seal.css is not a copy of ...
+  jobs_failed=2  jobs_total=3
+-- section
+    1-14  CI — failure
+-- job
+      17  Gate (aarch64-darwin) — FAILURE
+-- step
+    2722  make check-agents
+-- failure
+    2743  drift: frontend/e2e/fixtures/seal.css is not a copy of frontend/src/styles/seal.css
+    2744  make failed: check-agents (exit 1)
+-- error
+    2746  Process completed with exit code 2.
+```
+
+Every diagnostic is attributed to a job and step via `extras.job`,
+`extras.job_number`, `extras.step` and `extras.conclusion`, so a reader can go
+from "which job broke" to "what it printed" to the exact bytes without
+scanning.
+
+### `--failures-only`
+
+The common case: a 6,151-line log where the only thing anyone wants is which
+step broke and why.
+
+```
+$ agr --failures-only ci-1283.log      # 14 items instead of 6,152 lines
+```
+
+It keeps the job → failing step → diagnostic path and drops passing steps, job
+headers, runner boilerplate and job-log bodies. It is implemented for every
+format, not just the Actions ones — a flag that some summarizers silently
+ignore is worse than no flag.
+
+`SummaryOptions::failures_only` is the library equivalent.
+
+## The item model
+
+Every item carries both coordinate systems, because different callers want
+different things:
+
+```json
+{
+  "kind": "function",
+  "label": "foo",
+  "lines": [2, 3],
+  "bytes": [19, 47],
+  "range": "2-3",
+  "line_count": 2,
+  "byte_count": 28,
+  "extras": { "signature": "true", "bytes": "28" }
+}
+```
+
+- `lines` is 1-based inclusive — what a human scrolls to.
+- `bytes` is a half-open byte range into the original file — what a program
+  uses to `read` exactly the region, with no re-parsing and no ambiguity.
+- `range` is the git notation, for `git log -L` and diff-style tooling.
+
+Byte offsets are taken from the original file bytes, never from a normalized
+copy, so `file[bytes[0]:bytes[1]]` always yields exactly the bytes the item
+describes — even for files with CRLF endings, ANSI escapes, or invalid UTF-8.
+
+## Usage
+
+```
+agr [OPTIONS] <PATH>...
+
+  -t, --type <TYPE>        Force a summarizer instead of detecting
+  -o, --output <FORMAT>    text | json | labels | offsets  [default: text]
+  -k, --kinds <KIND>       Keep only these item kinds (comma separated)
+  -s, --min-severity <L>   info | warning | error
+  -n, --max-items <N>      Cap items per file
+  -x, --extract <SELECTOR> Print the exact bytes of matching item(s)
+      --no-noise           Drop structural items (log sections, imports)
+      --no-recursive       Do not descend into subdirectories
+      --all-files          Include unknown extensions when walking
+      --list-formats       Print formats and kinds
+```
+
+`-` reads stdin. Exit code is 1 when no format matched, 2 on error.
+
+Paths may be files or directories. Directories are walked recursively, skipping
+build output (`.git`, `dist-newstyle`, `target`, `node_modules`, `vendor`, ...)
+and hidden files, and keeping only recognised extensions unless `--all-files`.
+
+## Selection and extraction
+
+A summary is half a tool. `--extract` closes the loop: pick one item, get back
+exactly the bytes it points at — no re-parsing, no line-number drift.
+
+| Selector | Matches |
+| --- | --- |
+| `#3` or `3` | item at index 3 (0-based) |
+| `main` | label exactly `main`, else any label containing it |
+| `label:main` | label exactly |
+| `kind:error` | every item of that kind |
+| `line:42` | items whose span contains line 42 |
+| `@29790` | the item starting at that byte offset |
+| `re:^get` | regex against labels |
+| `job_number:1` | items whose `extras` hold that key/value |
+| `record:annotation` | any extras key — this is how summarizer metadata is queried |
+
+Comma-separate to select several.
+
+```
+$ agr -x Get src/Servant/API/Verbs.hs
+type Get = Verb 'GET 200
+
+$ agr -x line:15142 huge.log
+[2026-10-19 16:55:23][app][Error][host][PID 68610] "writer daemon died: ..."
+```
+
+The extracted text is byte-identical to the source: verified against `sed -n`
+on files containing non-ASCII text, where a character-index implementation
+would drift.
+
+Outputs:
+
+- `text` — the grouped report above.
+- `json` — everything, for programmatic consumption.
+- `labels` — `label<TAB>path:start-end`, one per line.
+- `offsets` — `kind<TAB>start<TAB>end<TAB>label`, for direct slicing.
+
+### Recipes
+
+Errors only, from a 139 MB log (0.85s):
+
+```
+agr -s error -n 20 build.log
+```
+
+Every constructor in a repo's data types:
+
+```
+agr -k data,newtype --all-files src/ | grep constructors
+```
+
+Jump to the code behind the first error:
+
+```
+agr -s error -n 1 build.log -o labels   # -> label<TAB>path:start-end
+```
+
+The declarations of one module, no imports:
+
+```
+agr -k data,class,instance,function --no-noise Foo.hs
+```
+
+## Design notes
+
+### Byte offsets are the primitive; lines are derived
+
+`Source` indexes line starts once. Everything else — line numbers, line ranges,
+spans — is computed from byte offsets. There is one source of truth, so line
+numbers and byte ranges can never disagree.
+
+### Tolerant scanning, not parsing
+
+The Haskell summarizer is a layout-aware line scanner, not a parser. GHC's own
+parser needs a package environment and rejects partial files — exactly when a
+summary is most useful. A scanner answers for every input, including files
+mid-edit and files that do not compile, and its offsets are exact because they
+are read from the original bytes.
+
+The trade-off is honest: this reports declarations, not semantics. It will not
+tell you that `foo` calls `bar`.
+
+### Masking before matching
+
+Keywords are matched against a copy of the text with comments and string
+literals blanked out (byte-for-byte, newlines preserved). A haddock comment full
+of `data Foo = Bar` examples does not produce fake declarations. The same pass
+handles nested `{- -}` comments, char literals vs. primes (`x'`), and pragmas.
+
+### Layout by column 1
+
+Top-level declarations start at column 1 and run until the next column-1 line
+that cannot continue them (`|`, `,`, `=`, `deriving`, `where`, ...). Working
+from column-1 lines instead of indentation columns means a stray tab can never
+mis-nest a declaration — the failure mode that makes naive indentation-based
+scanners collapse on real code.
+
+### Signatures fold into definitions
+
+A type signature is not a separate item. `foo :: Int -> Int` followed by
+`foo x = ...` becomes one item whose span covers both, with
+`extras.signature = true`. That is what a reader wants: the type and the body
+together. A signature with no definition (common in `.hsig` files and
+mid-refactor) is still reported on its own.
+
+### Deduplication with counts
+
+A missing-import error in a shared header appears once per translation unit:
+200 identical lines. Identical diagnostics are collapsed into one item with
+`occurrences: 200`, `extras.files: 47`, and every repeat span preserved in
+`repeats`. The count is more informative than the repetition, and nothing is
+lost.
+
+### Severity beats prose
+
+Structured logs say their severity explicitly — katip's `[Error]`, logfmt's
+`level=error`, Python's `ERROR:`. That signal is checked before any prose
+heuristics, because guessing from English is what makes log summarizers
+unreliable. `Info` and `Debug` are dropped: they are the noise a summary exists
+to skip.
+
+Anchoring matters as much as matching. A `[Error]` or `No such file or
+directory` that appears *inside* a quoted commit message or a pasted PR body is
+not a build failure, and treating it as one turns a 500k-line log into hundreds
+of fake errors. Level brackets are matched only in their leading position, and
+process-failure phrases only in an unquoted, program-shaped lead-in.
+
+### ANSI escapes are stripped first
+
+Colored output is the norm. An escape sequence between `FAIL` and a test name
+defeats every pattern in the file. The matching copy of each line is stripped;
+spans still come from the original bytes.
+
+## Verification
+
+Beyond unit tests, the summarizers were run against real corpora:
+
+- **3537 Haskell files** (servant, pureclaw, vtag, seal-harness, ...),
+  84,005 items: every byte span in range, every label present in its own span,
+  no overlapping spans.
+- **200 real logs**, 541 items: every span starts at a line boundary and every
+  reported line number points inside its span.
+- **300 real Markdown files**, 382 items: every heading span contains its marker.
+
+Extraction was verified byte-identical to `sed -n 'A,Bp'` on unicode files, and
+constructor extraction was verified independently: across 5305 real `data`/
+`newtype` declarations, every reported constructor appears in its own
+declaration body and no deriving class is ever reported.
+
+Bugs these runs caught, all now covered by regression tests:
+
+- `{-# SOURCE #-}` inside an import and `{-# UNPACK #-}` on a record field were
+  reported as top-level pragmas.
+- `{-# OVERLAPPABLE #-}` between `instance` and its head produced an item
+  overlapping the instance's span.
+- katip's escaped quotes (`"\"msg\""`) and `\8212` codepoint escapes leaked
+  through into labels.
+- A git commit message quoting a compiler error was reported as a build error.
+- ANSI-colored test output produced zero items.
+- Constructor lists included field types and deriving classes
+  (`Text, Maybe, Eq, Show`) because every capitalised token looked like a
+  constructor.
+- GitHub Actions detection matched `JOB LOG:` and `Repository`/`Workflow` as
+  *substrings*, so a 548k-line service log whose shell script echoes those
+  strings was misdetected as a CI run. Now every marker is anchored to a line
+  start — the same anchoring principle that fixed the quoted-`[Error]` bug.
+
+## Layout
+
+```
+src/
+  source.rs       Source + Span: byte-offset primitive, line index
+  item.rs         Item, ItemKind, Severity
+  scan.rs         Comment/string masking, depth-aware scanning, helpers
+  summarize.rs    Summarize trait, options, detection
+  output.rs       text / json / labels / offsets rendering
+  select.rs       selector parsing and byte extraction
+  walk.rs         directory walking
+  lang/
+    haskell.rs    top-level declarations
+    gha.rs        GitHub Actions run / job logs
+    ci.rs         build + CI logs
+    markdown.rs   heading outline
+```
+
+Adding a format means implementing `Summarize` (two methods) and registering it
+in `summarize::all`.
+
+## Build
+
+```
+cargo build --release      # produces target/release/agr
+cargo test
+```
+
+The crate is `agent-reader`; the binary is `agr` (set via `[[bin]]` in
+`Cargo.toml`), so the command stays short without claiming the taken `agr`
+crate name.

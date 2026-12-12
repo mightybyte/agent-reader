@@ -1,0 +1,282 @@
+//! The format-agnostic item model.
+//!
+//! A summary is a list of [`Item`]s. Each item is a labelled, addressable
+//! region of the file: a caller can turn `(path, span)` back into the exact
+//! bytes it refers to, so a summary is a *navigable* index rather than a
+//! lossy description.
+
+use std::collections::BTreeMap;
+
+use crate::source::{Source, Span};
+
+/// What an item represents. One enum across all formats keeps JSON consumers
+/// simple; not every format uses every kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ItemKind {
+    // Haskell
+    Module,
+    Pragma,
+    Import,
+    Data,
+    Newtype,
+    TypeAlias,
+    TypeFamily,
+    TypeInstance,
+    TypeClass,
+    Instance,
+    Function,
+    Signature,
+    PatternSynonym,
+    ForeignImport,
+    Fixity,
+    Default,
+    Deriving,
+    OtherDecl,
+    // GitHub Actions / build structure
+    Job,
+    Step,
+    // Markdown
+    Heading,
+    // CI / build logs
+    Section,
+    Error,
+    Warning,
+    Failure,
+    Note,
+    // Fallback
+    Unknown,
+}
+
+impl ItemKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ItemKind::Module => "module",
+            ItemKind::Pragma => "pragma",
+            ItemKind::Import => "import",
+            ItemKind::Data => "data",
+            ItemKind::Newtype => "newtype",
+            ItemKind::TypeAlias => "type",
+            ItemKind::TypeFamily => "type-family",
+            ItemKind::TypeInstance => "type-instance",
+            ItemKind::TypeClass => "class",
+            ItemKind::Instance => "instance",
+            ItemKind::Function => "function",
+            ItemKind::Signature => "signature",
+            ItemKind::PatternSynonym => "pattern",
+            ItemKind::ForeignImport => "foreign",
+            ItemKind::Fixity => "fixity",
+            ItemKind::Default => "default",
+            ItemKind::Deriving => "deriving",
+            ItemKind::OtherDecl => "decl",
+            ItemKind::Job => "job",
+            ItemKind::Step => "step",
+            ItemKind::Heading => "heading",
+            ItemKind::Section => "section",
+            ItemKind::Error => "error",
+            ItemKind::Warning => "warning",
+            ItemKind::Failure => "failure",
+            ItemKind::Note => "note",
+            ItemKind::Unknown => "unknown",
+        }
+    }
+
+    /// Triage order for the human-readable report.
+    ///
+    /// Not the enum discriminant: what a reader scanning a failure wants is
+    /// errors first, then structure, then noise. Errors and failures share a
+    /// rank because both stop a build.
+    pub fn rank(self) -> u8 {
+        match self {
+            ItemKind::Error | ItemKind::Failure => 0,
+            ItemKind::Warning => 1,
+            ItemKind::Note => 2,
+            ItemKind::Section => 3,
+            ItemKind::Module => 10,
+            ItemKind::Pragma => 11,
+            ItemKind::Import => 12,
+            ItemKind::Data => 13,
+            ItemKind::Newtype => 14,
+            ItemKind::TypeAlias => 15,
+            ItemKind::TypeFamily => 16,
+            ItemKind::TypeInstance => 17,
+            ItemKind::TypeClass => 18,
+            ItemKind::Instance => 19,
+            ItemKind::Function => 20,
+            ItemKind::Signature => 21,
+            ItemKind::PatternSynonym => 22,
+            ItemKind::ForeignImport => 23,
+            ItemKind::Fixity => 24,
+            ItemKind::Default => 25,
+            ItemKind::Deriving => 26,
+            ItemKind::OtherDecl => 27,
+            ItemKind::Job => 3,
+            ItemKind::Step => 4,
+            ItemKind::Heading => 30,
+            ItemKind::Unknown => 40,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Severity {
+    Info,
+    Warning,
+    Error,
+}
+
+impl Severity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Severity::Info => "info",
+            Severity::Warning => "warning",
+            Severity::Error => "error",
+        }
+    }
+}
+
+/// A single addressable region of a file.
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub kind: ItemKind,
+    pub label: String,
+    pub span: Span,
+    /// 1-based inclusive line range, filled in by [`Item::anchor`].
+    pub first_line: usize,
+    pub last_line: usize,
+    /// Nesting depth, where the format has one (log groups, headings).
+    pub depth: u16,
+    pub severity: Option<Severity>,
+    /// How many times this item occurred. Duplicate log errors are collapsed,
+    /// so a single item can stand for many regions; the extra spans live in
+    /// [`Item::repeats`].
+    pub occurrences: u32,
+    pub repeats: Vec<Span>,
+    pub extras: BTreeMap<String, String>,
+}
+
+impl Item {
+    pub fn new(kind: ItemKind, label: impl Into<String>, span: Span) -> Item {
+        Item {
+            kind,
+            label: label.into(),
+            span,
+            first_line: 0,
+            last_line: 0,
+            depth: 0,
+            severity: None,
+            occurrences: 1,
+            repeats: Vec::new(),
+            extras: BTreeMap::new(),
+        }
+    }
+
+    pub fn with_depth(mut self, depth: u16) -> Item {
+        self.depth = depth;
+        self
+    }
+
+    pub fn with_severity(mut self, severity: Severity) -> Item {
+        self.severity = Some(severity);
+        self
+    }
+
+    pub fn with_extra(mut self, key: &str, value: impl Into<String>) -> Item {
+        let v = value.into();
+        if !v.is_empty() {
+            self.extras.insert(key.to_owned(), v);
+        }
+        self
+    }
+
+    /// Resolve line numbers from the source. Called once per item, after all
+    /// spans are final.
+    pub fn anchor(&mut self, source: &Source) {
+        let (a, b) = source.lines_of(self.span);
+        self.first_line = a;
+        self.last_line = b;
+    }
+
+    pub fn line_count(&self) -> usize {
+        self.last_line.saturating_sub(self.first_line) + 1
+    }
+
+    /// Every span this item stands for, primary span first.
+    pub fn all_spans(&self) -> impl Iterator<Item = Span> + '_ {
+        std::iter::once(self.span).chain(self.repeats.iter().copied())
+    }
+}
+
+/// The result of summarizing one file.
+#[derive(Clone, Debug)]
+pub struct Summary {
+    pub path: String,
+    pub format: String,
+    pub total_lines: usize,
+    pub total_bytes: usize,
+    pub items: Vec<Item>,
+    pub metadata: BTreeMap<String, String>,
+    /// True when items were dropped by `max_items`.
+    pub truncated: bool,
+    /// Item count before truncation.
+    pub total_items: usize,
+}
+
+impl Summary {
+    pub fn new(source: &Source, format: &str, items: Vec<Item>) -> Summary {
+        let total_items = items.len();
+        Summary {
+            path: source.display_name(),
+            format: format.to_owned(),
+            total_lines: source.line_count(),
+            total_bytes: source.byte_len(),
+            items,
+            metadata: BTreeMap::new(),
+            truncated: false,
+            total_items,
+        }
+    }
+
+    pub fn with_metadata(mut self, key: &str, value: impl Into<String>) -> Summary {
+        let v = value.into();
+        if !v.is_empty() {
+            self.metadata.insert(key.to_owned(), v);
+        }
+        self
+    }
+
+    /// Bytes of the file covered by at least one item span (best effort: spans
+    /// are allowed to overlap).
+    pub fn covered_bytes(&self) -> usize {
+        let mut spans: Vec<Span> = self
+            .items
+            .iter()
+            .flat_map(|i| i.all_spans().collect::<Vec<_>>())
+            .collect();
+        if spans.is_empty() {
+            return 0;
+        }
+        spans.sort();
+        let mut total = 0;
+        let mut cur = spans[0];
+        for s in spans.into_iter().skip(1) {
+            if s.start <= cur.end {
+                cur.end = cur.end.max(s.end);
+            } else {
+                total += cur.len();
+                cur = s;
+            }
+        }
+        total + cur.len()
+    }
+
+    /// Count items per kind, most frequent first.
+    pub fn kind_counts(&self) -> Vec<(ItemKind, usize)> {
+        let mut counts: BTreeMap<ItemKind, usize> = BTreeMap::new();
+        for item in &self.items {
+            *counts.entry(item.kind).or_default() += 1;
+        }
+        let mut v: Vec<(ItemKind, usize)> = counts.into_iter().collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.rank().cmp(&b.0.rank())));
+        v
+    }
+}

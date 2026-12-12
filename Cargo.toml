@@ -1,0 +1,22 @@
+[package]
+name = "agent-reader"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Agent Reader: see what is in a file before it costs you the whole file. Structured items with line and byte offsets for Haskell, CI logs and Markdown."
+license = "MIT"
+
+[[bin]]
+name = "agr"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
