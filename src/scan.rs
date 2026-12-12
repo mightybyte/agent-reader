@@ -11,6 +11,10 @@
 
 use crate::source::Span;
 
+mod shell;
+
+pub use shell::mask as shell_mask;
+
 /// Text with comments and string/char literals replaced by spaces.
 #[derive(Debug)]
 pub struct Mask {
@@ -190,6 +194,15 @@ impl Mask {
     /// Mask for JavaScript and TypeScript, optionally with JSX.
     pub fn javascript(text: &str, jsx: bool) -> Mask {
         javascript_mask(text, jsx)
+    }
+
+    /// Mask for shell source: `sh`, `bash`, `zsh` and friends.
+    ///
+    /// Blanks comments, string literals, command-substitution delimiters and
+    /// heredoc bodies, and records the comment and heredoc spans. See
+    /// [`shell`] for why heredocs dominate the correctness of this masker.
+    pub fn shell(text: &str) -> Mask {
+        shell::mask(text)
     }
 }
 
