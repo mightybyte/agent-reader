@@ -1,0 +1,100 @@
+diff --git a/src/parser.rs b/src/parser.rs
+index 4a19af1..c31f463 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -12,9 +12,14 @@ use crate::lexer::Token;
+ 
+ /// A parse error with the byte offset it was found at.
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub struct Error {
+     pub offset: usize,
+     pub message: String,
+ }
+ 
++impl std::fmt::Display for Error {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        write!(f, "{} at byte {}", self.message, self.offset)
++    }
++}
++
+@@ -40,7 +45,7 @@ impl Parser {
+     pub fn parse(&mut self) -> Result<Ast, Error> {
+-        self.skip_trivia();
++        self.skip_trivia_and_shebang();
+         let mut items = Vec::new();
+         while !self.at_end() {
+             items.push(self.item()?);
+diff --git a/src/lexer.rs b/src/lexer.rs
+new file mode 100644
+index 0000000..66b3b56
+--- /dev/null
++++ b/src/lexer.rs
+@@ -0,0 +1,6 @@
++pub struct Token {
++    pub start: usize,
++    pub end: usize,
++}
++
++pub fn lex(_input: &str) -> Vec<Token> { Vec::new() }
+diff --git a/src/old_name.rs b/src/new_name.rs
+similarity index 96%
+rename from src/old_name.rs
+rename to src/new_name.rs
+index 1111111..2222222 100644
+--- a/src/old_name.rs
++++ b/src/new_name.rs
+@@ -1,4 +1,4 @@ pub fn renamed() {
+     let x = 1;
+-    let y = 2;
++    let y = 3;
+     x + y
+ }
+diff --git a/docs/diagram.png b/docs/diagram.png
+index 5b8e0f0..9a1c2d3 100644
+Binary files a/docs/diagram.png and b/docs/diagram.png differ
+diff --git a/scripts/build.sh b/scripts/build.sh
+old mode 100644
+new mode 100755
+diff --git a/tests/parser_test.rs b/tests/parser_test.rs
+index 7777777..8888888 100644
+--- a/tests/parser_test.rs
++++ b/tests/parser_test.rs
+@@ -3,6 +3,12 @@ use crate::parser::Parser;
+ 
+ #[test]
+ fn parses_an_empty_input() {
+     assert!(Parser::new("").parse().is_ok());
+ }
++
++#[test]
++fn reports_a_display_error() {
++    let err = Parser::new("?").parse().unwrap_err();
++    assert_eq!(err.to_string(), "unexpected token at byte 0");
++}
+diff --git a/tests/golden.rs b/tests/golden.rs
+new file mode 100644
+index 0000000..9999999
+--- /dev/null
++++ b/tests/golden.rs
+@@ -0,0 +1,4 @@
++#[test]
++fn matches_the_golden_file() {
++    assert!(true);
++}
+diff --git a/README.md b/README.md
+index aaaaaaa..bbbbbbb 100644
+--- a/README.md
++++ b/README.md
+@@ -8,3 +8,3 @@ Parsing is a single pass over the token stream.
+ 
+ The parser is deliberately tolerant of a truncated final statement, because
+-that is what an editor's save looks like.
++that is what an editor's save looks like mid-keystroke.
+diff --git a/Cargo.toml b/Cargo.toml
+index ccccccc..ddddddd 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -4,3 +4,3 @@ edition = "2021"
+ [dependencies]
+-anyhow = "1.0.60"
++anyhow = "1.0.105"
