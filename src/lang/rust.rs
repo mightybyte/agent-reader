@@ -116,9 +116,31 @@ impl Summarize for Rust {
             for (k, v) in decl.extras {
                 item = item.with_extra(k, v);
             }
+            // Spans address raw file bytes, but the mask is built from the
+            // *decoded* text, which is longer than the file whenever the file is
+            // not valid UTF-8: each bad byte becomes a three-byte U+FFFD and
+            // every offset after it drifts. A real `.rs` file is UTF-8 by
+            // definition, so this only ever fires on corrupt input.
+            let len = source.byte_len();
+            item.span = Span::new(item.span.start.min(len), item.span.end.min(len));
             item.anchor(source);
+            // A span must cover the whole of every line it reports, or
+            // `last_line` names a line the span stops short of. On well-formed
+            // code a declaration's terminator is already at a line end, so this
+            // is a no-op; on a truncated or corrupt file the inferred terminator
+            // can land mid-line, and the honest span then runs to that line's
+            // end.
+            let line_end = source.line_end(item.last_line).min(len);
+            if item.span.end < line_end {
+                item.span.end = line_end;
+            }
             items.push(item);
         }
+        // Last, because these are invariants of last resort: they compare the
+        // spans that will actually be reported, so they must follow
+        // [`Item::anchor`] and the widening above.
+        let mut items = drop_partial_overlaps(items, source);
+        close_whitespace_gaps(&mut items, source);
 
         let mut summary = Summary::new(source, self.name(), items)
             .with_metadata("language", "rust")
@@ -128,6 +150,113 @@ impl Summarize for Rust {
         }
         summary
     }
+}
+
+/// Extend each item over a whitespace-only gap between it and the item after it.
+///
+/// [`Item::anchor`] deliberately stops at the start of the next line, so that a
+/// nested item's indentation is not absorbed into its parent — two adjacent
+/// indented items that both begin at a line start touch, and their indentation
+/// belongs to the item that owns the line. Dropping an item breaks that
+/// reasoning: the gap that remains is the *dropped* item's leading indentation,
+/// which now sits between two survivors and belongs to neither.
+///
+/// The extension fires only when every byte in the gap is whitespace. That is
+/// what makes it safe: absorbing real content would make two items claim the
+/// same bytes, whereas absorbing separator whitespace is what
+/// [`crate::Source::extend_span_over_trailing_whitespace`] already does for the
+/// well-formed case.
+fn close_whitespace_gaps(items: &mut [Item], source: &Source) {
+    let raw = source.raw_bytes();
+    let white = |a: usize, b: usize| -> bool {
+        b <= raw.len() && a <= b && raw[a..b].iter().all(|x| x.is_ascii_whitespace())
+    };
+
+    // Gaps between two items, judged on span order rather than list order: a
+    // parent is listed before its children, so the item after a container in the
+    // list is its first child, not its next sibling. Pairing `i` with the item
+    // whose span starts closest after `i`'s end is what finds the real gap.
+    let starts: Vec<usize> = items.iter().map(|i| i.span.start).collect();
+    for item in items.iter_mut() {
+        let end = item.span.end;
+        let next_start = starts
+            .iter()
+            .copied()
+            .filter(|&s| s >= end)
+            .min();
+        if let Some(next) = next_start {
+            if next > end && white(end, next) {
+                item.span.end = next;
+            }
+        }
+    }
+
+    // Parent gaps: an item's span runs past the end of its last child, and the
+    // bytes between are whitespace. Closing it keeps a container's span ending
+    // where its content does, which is what the sibling rule already achieves
+    // for flat regions.
+    for i in 0..items.len() {
+        let (start, end) = (items[i].span.start, items[i].span.end);
+        let mut inner_end = start;
+        for other in &items[..i] {
+            if start <= other.span.start && other.span.end <= end {
+                inner_end = inner_end.max(other.span.end);
+            }
+        }
+        if inner_end > start && inner_end < end && white(inner_end, end) {
+            items[i].span.end = inner_end;
+        }
+    }
+}
+
+/// Drop every item whose span *partially* overlaps one already kept.
+///
+/// Items may nest or be disjoint; a partial overlap is the one arrangement
+/// [`crate::Item`] forbids, because it makes the tree unrenderable — a reader
+/// cannot be told which item a shared byte belongs to. Well-formed Rust never
+/// produces one, and every one this exists for has the same cause: a malformed
+/// declaration whose inferred terminator runs past a later item's start, so that
+/// later item both begins inside the earlier one and ends outside it.
+///
+/// A file mid-edit is precisely the input this summarizer exists for, so rather
+/// than trust the structure the walk keeps the contract: the later item is
+/// dropped, and its bytes stay with the item whose span already covers them.
+/// That is a partial summary, which the [`Summarize`] contract says beats an
+/// error.
+///
+/// `items` must be sorted by span start, which is the order the walk emits.
+fn drop_partial_overlaps(items: Vec<Item>, source: &Source) -> Vec<Item> {
+    let len = source.byte_len();
+    let mut out: Vec<Item> = Vec::with_capacity(items.len());
+    for cand in items {
+        let conflicts = out.iter().any(|kept| {
+            let overlaps = cand.span.start < kept.span.end && kept.span.start < cand.span.end;
+            if !overlaps {
+                return false;
+            }
+            // Nesting is fine; only a straddle is not.
+            let cand_inside = kept.span.start <= cand.span.start && cand.span.end <= kept.span.end;
+            let kept_inside = cand.span.start <= kept.span.start && kept.span.end <= cand.span.end;
+            !cand_inside && !kept_inside
+        });
+        if conflicts {
+            // The dropped item's own bytes are already inside the span that
+            // covered it, but the whitespace *before* it is not: that is the
+            // dropped item's leading indentation, which [`Item::anchor`] refuses
+            // to absorb because absorbing indentation is how it avoids running
+            // into the next item. With the item gone, the indentation sits
+            // between two items and belongs to neither, which is the gap this
+            // closes.
+            if let Some(last) = out.last_mut() {
+                if cand.span.start > last.span.end {
+                    last.span.end = cand.span.start.min(len);
+                }
+            }
+            continue;
+        }
+        out.push(cand);
+    }
+    out
 }
 
 // ---- the region walk ----
@@ -588,8 +717,12 @@ enum Term {
 }
 
 impl Term {
-    /// Offset just past the terminator. An unterminated body ends at end of file,
+    /// Offset just past the terminator. An unterminated item ends at end of file,
     /// which is the only honest answer for a file mid-edit.
+    ///
+    /// The `min(end)` is load-bearing rather than defensive: when the terminator
+    /// search runs out of text it reports `end` itself as the position, and
+    /// adding one to that would put the span one byte past the file.
     fn end_offset(self, end: usize) -> usize {
         match self {
             Term::Body(_, close) => (close + 1).min(end),
@@ -1271,6 +1404,72 @@ fn real() {}
             vec!["a", "b", "c"]
         );
         assert!(summary.items.iter().all(|i| i.kind == ItemKind::Function));
+    }
+
+    #[test]
+    fn a_truncated_file_keeps_every_span_inside_the_file() {
+        // A file mid-edit has declarations with no terminator, and the mask is
+        // built from the *decoded* text, which outruns the raw bytes when the
+        // file is not valid UTF-8. Both put spans past end of file before the
+        // clamp, so the assertion is that every span still addresses real bytes
+        // and no two items straddle each other.
+        // The bytes are assembled rather than written as a literal because the
+        // interesting ones are not valid UTF-8, which a `&str` cannot express.
+        let mut bytes = b"impl Foo {\n    fn a() {\n        let s = \"unterminated\n".to_vec();
+        bytes.extend_from_slice(&[0xff, 0xfe]);
+        bytes.extend_from_slice(b"\nstruct Bad");
+        let source = Source::from_path(&{
+            let p = std::env::temp_dir().join(format!("agr-rust-trunc-{}", std::process::id()));
+            std::fs::write(&p, &bytes).unwrap();
+            p
+        })
+        .unwrap();
+        let summary = Rust.summarize(&source, &SummaryOptions::default());
+        let len = bytes.len();
+        let _ = std::fs::remove_file(source.path().unwrap());
+        for item in &summary.items {
+            assert!(
+                item.span.end <= len,
+                "{}: span {:?} out of range for {len} bytes",
+                item.label,
+                item.span
+            );
+            assert!(item.span.start <= item.span.end, "{}", item.label);
+        }
+        for (i, a) in summary.items.iter().enumerate() {
+            for b in summary.items.iter().skip(i + 1) {
+                let overlaps = a.span.start < b.span.end && b.span.start < a.span.end;
+                if !overlaps {
+                    continue;
+                }
+                let nested = (a.span.start <= b.span.start && b.span.end <= a.span.end)
+                    || (b.span.start <= a.span.start && a.span.end <= b.span.end);
+                assert!(nested, "{} and {} straddle", a.label, b.label);
+            }
+        }
+    }
+
+    #[test]
+    fn a_malformed_item_never_straddles_the_next_one() {
+        // `type Ok = ()` with no `;` infers a terminator past the declaration
+        // below it, which is the partial overlap the summary must never report.
+        let src = "impl X {\n    type Ok = ()\n    fn a(&self) {\n        foo()\n    }\n}\n";
+        let summary = summarize(src);
+        for (i, a) in summary.items.iter().enumerate() {
+            for b in summary.items.iter().skip(i + 1) {
+                let overlaps = a.span.start < b.span.end && b.span.start < a.span.end;
+                if !overlaps {
+                    continue;
+                }
+                let nested = (a.span.start <= b.span.start && b.span.end <= a.span.end)
+                    || (b.span.start <= a.span.start && a.span.end <= b.span.end);
+                assert!(
+                    nested,
+                    "{} {:?} and {} {:?} partially overlap",
+                    a.label, a.span, b.label, b.span
+                );
+            }
+        }
     }
 
     /// Labels of the top-level items, for the skip tests.
