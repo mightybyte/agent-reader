@@ -181,7 +181,7 @@ impl Ctx<'_> {
         }
         if mb.get(i) == Some(&b'{') {
             if let Some(close) = matching(mb, i, b'{', b'}', end) {
-                self.parse_entries(i, close, 0, &mut out);
+                self.parse_entries(i, close, 0, None, true, &mut out);
             }
         }
 
@@ -234,7 +234,21 @@ impl Ctx<'_> {
     // ---- attribute sets ----
 
     /// Report the entries of the attribute set `[open, close]`.
-    fn parse_entries(&self, open: usize, close: usize, depth: u16, out: &mut Vec<Decl>) {
+    ///
+    /// `prefix` is the dotted path of the attribute whose value this set is, so
+    /// a nested `inputs = { nixpkgs.url = …; }` yields `inputs.nixpkgs.url` —
+    /// the same label the file would have produced by writing the path itself.
+    /// `flatten` says whether a *further* nested set is flattened the same way;
+    /// see [`Ctx::flatten_nested`].
+    fn parse_entries(
+        &self,
+        open: usize,
+        close: usize,
+        depth: u16,
+        prefix: Option<&str>,
+        flatten: bool,
+        out: &mut Vec<Decl>,
+    ) {
         let mb = self.mb;
         let mut i = open + 1;
         while i < close {
@@ -256,7 +270,7 @@ impl Ctx<'_> {
                 continue;
             }
 
-            let Some((label, after_name, segments)) = self.attr_path(i, close) else {
+            let Some((name, after_name, segments)) = self.attr_path(i, close) else {
                 // Not an attribute name. Skip the entry rather than spinning:
                 // an unterminated or malformed set must not hang the scan.
                 i = find_semi(mb, i, close).map(|s| s + 1).unwrap_or(close);
@@ -268,6 +282,10 @@ impl Ctx<'_> {
                 continue;
             }
 
+            let label = match prefix {
+                Some(p) => format!("{p}.{name}"),
+                None => name,
+            };
             let value_start = eq + 1;
             let semi = self.value_end(value_start, close);
             let span = Span::new(line_start(mb, i), end_of_line(mb, semi + 1, mb.len()));
@@ -275,7 +293,12 @@ impl Ctx<'_> {
                 Decl::new(ItemKind::Attr, truncate(&label, 120), span, depth)
                     .extra("path", segments.join(".")),
             );
-            self.descend(value_start, semi, depth + 1, out);
+            match self.bare_attrset_range(value_start, semi) {
+                Some((o, c)) if flatten => {
+                    self.parse_entries(o, c, depth + 1, Some(&label), false, out);
+                }
+                _ => self.descend(value_start, semi, depth + 1, out),
+            }
             i = semi + 1;
         }
     }
@@ -285,7 +308,7 @@ impl Ctx<'_> {
     ///
     /// A bare attrset value is left whole; see the module documentation for why.
     fn descend(&self, start: usize, end: usize, depth: u16, out: &mut Vec<Decl>) {
-        if self.is_bare_attrset(start, end) {
+        if self.bare_attrset_range(start, end).is_some() {
             return;
         }
         let mb = self.mb;
@@ -307,7 +330,7 @@ impl Ctx<'_> {
                     // `{ self, … }:` is an argument set, so what it produces is
                     // still to come.
                     if !followed_by_colon(mb, close + 1, end) {
-                        self.parse_entries(i, close, depth, out);
+                        self.parse_entries(i, close, depth, None, true, out);
                     }
                     i = close + 1;
                 }
@@ -324,12 +347,12 @@ impl Ctx<'_> {
         }
     }
 
-    /// Is `[start, end)` exactly one attribute set literal?
+    /// Is `[start, end)` exactly one attribute set literal? Returns its braces.
     ///
     /// `{ … }` and `rec { … }` are; `{ … }:` is a function's argument set, and
     /// anything with a `//` merge, an application or a `let` in front is a
     /// computed value whose result is worth descending into.
-    fn is_bare_attrset(&self, start: usize, end: usize) -> bool {
+    fn bare_attrset_range(&self, start: usize, end: usize) -> Option<(usize, usize)> {
         let mb = self.mb;
         let mut a = skip_ws(mb, start, end);
         if word_at(mb, a) == b"rec" {
@@ -340,13 +363,13 @@ impl Ctx<'_> {
             b -= 1;
         }
         if mb.get(a) != Some(&b'{') {
-            return false;
+            return None;
         }
         match matching(mb, a, b'{', b'}', end) {
             // The closing brace is also the last byte, so the value is the set
             // and nothing else. `}:` would mean a function, not a set.
-            Some(close) => close + 1 == b,
-            None => false,
+            Some(close) if close + 1 == b => Some((a, close)),
+            _ => None,
         }
     }
 
@@ -441,9 +464,13 @@ impl Ctx<'_> {
             if is_ident_start(mb[i]) && !(i > 0 && is_ident_byte(mb[i - 1])) {
                 let (word, after) = self.ident(i, end).expect("ident start");
                 if word == "import" {
-                    let label = self
-                        .include_label(after, end)
-                        .unwrap_or_else(|| "<import>".to_owned());
+                    // An `import` with nothing nameable after it (`import;` at
+                    // end of file, only reachable in a broken file) contributes
+                    // no item: a blank label cannot be selected.
+                    let Some(label) = self.include_label(after, end) else {
+                        i = after;
+                        continue;
+                    };
                     let lb = line_begin(mb, i);
                     let le = end_of_line(mb, i, end);
                     match out.last_mut() {
@@ -497,6 +524,11 @@ impl Ctx<'_> {
         }
         // A path literal. Ends at whitespace or at anything that cannot be part
         // of a path, so `[ ./a.nix ./b.nix ]` yields one path per token.
+        // `import nixpkgs { }` — the include is the variable, and naming it is
+        // the difference between an item a reader can select and `<import>`.
+        if let Some((name, _)) = self.ident(i, end) {
+            return Some(name);
+        }
         if matches!(self.mb.get(i), Some(b'.') | Some(b'/')) {
             let mut j = i;
             while j < end && self.mb[j].is_ascii() && !matches!(
@@ -960,12 +992,24 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_attrset_is_not_descended_into() {
-        // `nixConfig` is data: its leaves are values, and listing them would
-        // spend the item budget on a config tree rather than on structure.
+    fn a_nested_set_flattens_into_dotted_labels() {
+        // Real flakes write `inputs = { nixpkgs.url = …; }`, and a reader
+        // navigates the leaf either way: `inputs.nixpkgs.url` is what
+        // `-x inputs.nixpkgs.url` has to find.
         assert_eq!(
-            labels("{\n  nixConfig = {\n    extra-substituters = [ \"s\" ];\n  };\n}\n"),
-            vec!["nixConfig"]
+            labels("{\n  inputs = {\n    nixpkgs.url = \"u\";\n    systems.url = \"v\";\n  };\n}\n"),
+            vec!["inputs", "inputs.nixpkgs.url", "inputs.systems.url"]
+        );
+    }
+
+    #[test]
+    fn flattening_stops_after_one_level() {
+        // One level is a shape the file could have written as a dotted path.
+        // Two is a data structure, and following it turns a config tree into a
+        // list of leaves that says nothing about the file's structure.
+        assert_eq!(
+            labels("{\n  a = { b = { c = 1; }; };\n}\n"),
+            vec!["a", "a.b"]
         );
     }
 
@@ -1094,7 +1138,7 @@ mod tests {
     fn quoted_attribute_names_are_read_back_from_the_source() {
         assert_eq!(
             labels("{\n  \"a.com\" = { root = \"/\"; };\n  \"x y\" = 1;\n}\n"),
-            vec!["a.com", "x y"]
+            vec!["a.com", "a.com.root", "x y"]
         );
     }
 
@@ -1142,8 +1186,11 @@ mod tests {
     }
 
     #[test]
-    fn a_rec_set_is_a_bare_attrset() {
-        assert_eq!(labels("{\n  a = rec {\n    b = 1;\n  };\n}\n"), vec!["a"]);
+    fn a_rec_set_flattens_like_any_other() {
+        assert_eq!(
+            labels("{\n  a = rec {\n    b = 1;\n  };\n}\n"),
+            vec!["a", "a.b"]
+        );
     }
 
     #[test]
@@ -1164,15 +1211,6 @@ mod tests {
             // The assertion is that this returns at all.
             let _ = decls(src);
         }
-    }
-
-    #[test]
-    fn a_nested_set_inside_a_bare_set_is_not_reported() {
-        assert_eq!(
-            labels("{\n  a = { b = { c = 1; }; };\n}\n"),
-            vec!["a"],
-            "one level of a data structure, not every leaf"
-        );
     }
 
     #[test]
