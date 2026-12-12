@@ -240,6 +240,113 @@ impl Draft {
     }
 }
 
+/// Widen a parser span to the whole item: back to the start of its line, forward
+/// over the separators that follow it.
+///
+/// Both halves exist for the same reason, and it is the reason every summarizer
+/// in this crate does the same thing: an item's span must cover its own line, so
+/// the indentation in front of it and the punctuation behind it belong to
+/// *something*. A span stopping at the key's opening quote leaves the two spaces
+/// of indentation owned by nothing; one stopping at the value's last byte leaves
+/// the comma owned by nothing. Either way real content sits in the gap between
+/// two items, which is what `tests/properties.rs` P3a forbids.
+///
+/// It is a *sequential* pass, because the two halves interact: absorbing the
+/// indentation in front of item B can run back into item A's absorbed comma.
+/// Clamping B's start to A's end makes the two touch instead, which is the
+/// relationship `Summary` requires.
+fn widen_all(source: &Source, drafts: &mut [Draft]) {
+    let bytes = source.raw_bytes();
+    let mut prev_end = 0usize;
+    for draft in drafts.iter_mut() {
+        let start = member_start(bytes, draft.span.start).max(prev_end);
+        let end = absorb_separators(bytes, draft.span.end).max(start);
+        draft.span = Span::new(start, end);
+        prev_end = end;
+    }
+}
+
+/// Where an item's span begins: the start of its line, or the opening bracket of
+/// the container it is the first member of.
+///
+/// The line start is the usual answer, and nothing but spaces and tabs is backed
+/// over, so a span never starts on a previous line. The bracket case exists
+/// because a `.jsonl` record is a whole object on one line: its first field's line
+/// start is the `{`, and leaving that brace owned by nothing would put real bytes
+/// between the record's own fields. The bracket must itself begin a line, so a
+/// nested `{` mid-line does not move a span backwards into its parent's content.
+fn member_start(bytes: &[u8], at: usize) -> usize {
+    let line_start = {
+        let mut j = at;
+        while j > 0 && matches!(bytes[j - 1], b' ' | b'\t') {
+            j -= 1;
+        }
+        if j == 0 || bytes[j - 1] == b'\n' {
+            j
+        } else {
+            at
+        }
+    };
+    if line_start == 0 || !matches!(bytes[line_start - 1], b'{' | b'[') {
+        return line_start;
+    }
+    let mut k = line_start - 1;
+    while k > 0 && matches!(bytes[k - 1], b' ' | b'\t') {
+        k -= 1;
+    }
+    if k == 0 || bytes[k - 1] == b'\n' {
+        k
+    } else {
+        line_start
+    }
+}
+
+/// Absorb the punctuation that follows a member: a `,` on the same line, and any
+/// run of closing brackets (across newlines), plus the whitespace between them.
+///
+/// Both halves are shapes real JSON takes and neither is optional:
+///
+/// * A `,` separates this member from the next, and the next member's span starts
+///   at its key, so leaving the comma unowned puts real bytes between two items.
+/// * A `}` or `]` closes a container that ends on its own line — the way every
+///   pretty-printed document ends — and it belongs to the member above it, which
+///   is the last thing in that container.
+///
+/// The two are absorbed under different rules on purpose. A comma is only taken
+/// on the same line, so a minified document's members stay distinct; a closing
+/// bracket is taken across newlines, because that is where pretty-printed
+/// closers sit. A `,` after a closer is not absorbed, so the loop stops at the
+/// boundary between two siblings.
+fn absorb_separators(bytes: &[u8], end: usize) -> usize {
+    let mut probe = end;
+
+    // A trailing comma, on this line only.
+    let mut k = probe;
+    while k < bytes.len() && matches!(bytes[k], b' ' | b'\t') {
+        k += 1;
+    }
+    if k < bytes.len() && bytes[k] == b',' {
+        probe = k + 1;
+        while probe < bytes.len() && matches!(bytes[probe], b' ' | b'\t') {
+            probe += 1;
+        }
+    }
+
+    // Closing brackets that terminate the enclosing container.
+    loop {
+        let mut k = probe;
+        while k < bytes.len() && matches!(bytes[k], b' ' | b'\t' | b'\r' | b'\n') {
+            k += 1;
+        }
+        if k < bytes.len() && matches!(bytes[k], b'}' | b']') {
+            probe = k + 1;
+        } else {
+            break;
+        }
+    }
+    probe
+}
+
 /// Build the summary: anchor the drafts, apply the filters, attach metadata.
 fn finish(
     source: &Source,
@@ -255,6 +362,8 @@ fn finish(
     let key_count = drafts.iter().filter(|d| d.kind == ItemKind::Key).count();
     let elements = drafts.iter().filter(|d| d.kind == ItemKind::Element).count();
 
+    let mut drafts = drafts;
+    widen_all(source, &mut drafts);
     let items: Vec<Item> = drafts
         .into_iter()
         .filter(|d| opts.wants_kind(d.kind))
@@ -434,15 +543,29 @@ fn summarize_jsonl(source: &Source, opts: &SummaryOptions) -> Summary {
     }
 
     let sampled = records.min(RECORD_KEY_SAMPLE);
-    let items: Vec<Item> = fields
+    // Fields are in first-seen order, which is file order, so the same
+    // sequential widening that partitions an object's members also partitions a
+    // record's fields: each span runs from its own line start to the separator
+    // before the next field.
+    let mut drafts: Vec<Draft> = fields
         .iter()
-        .filter(|_| opts.wants_kind(ItemKind::Key))
         .map(|field| {
-            let mut item = Item::new(ItemKind::Key, key_label(&field.key), field.span)
-                .with_extra("type", field.kind.as_str())
-                .with_extra("bytes", field.span.len().to_string())
-                .with_extra("in_records", format!("{}/{}", field.records, sampled));
-            item = item.with_extra("value", field.preview.clone());
+            Draft::new(ItemKind::Key, key_label(&field.key), field.span)
+                .extra("type", field.kind.as_str())
+                .extra("bytes", field.span.len().to_string())
+                .extra("in_records", format!("{}/{}", field.records, sampled))
+                .extra("value", field.preview.clone())
+        })
+        .collect();
+    widen_all(source, &mut drafts);
+    let items: Vec<Item> = drafts
+        .into_iter()
+        .filter(|d| opts.wants_kind(d.kind))
+        .map(|d| {
+            let mut item = Item::new(d.kind, d.label, d.span);
+            for (key, value) in d.extras {
+                item = item.with_extra(key, value);
+            }
             item.anchor(source);
             item
         })
@@ -483,7 +606,10 @@ fn scan_record(
     fields: &mut Vec<Field>,
     index: &mut BTreeMap<String, usize>,
 ) -> PResult<()> {
-    let mut p = Parser::at(bytes, line.start);
+    // The parser sees the file truncated at this line's end. Without the bound it
+    // would read the *next* record as trailing data and call every JSONL file
+    // malformed — which it did, until this line.
+    let mut p = Parser::at(&bytes[..line.end.min(bytes.len())], line.start);
     p.ws();
     if p.peek() == Some(b'{') {
         p.object_members(0, &mut |m| {
@@ -1046,15 +1172,18 @@ mod tests {
         let source = Source::from_text(text);
         let s = Json.summarize(&source, &SummaryOptions::default());
         let alpha = s.items.iter().find(|i| i.label == "alpha").unwrap();
+        // The span starts at the key's own indentation and ends past the comma
+        // that separates it from the next member: an item owns its whole line
+        // and the punctuation that follows it, so no bytes fall between items.
         assert_eq!(
             source.slice(alpha.span).trim_end(),
-            "\"alpha\": {\n    \"inner\": 1\n  }"
+            "  \"alpha\": {\n    \"inner\": 1\n  },"
         );
         assert_eq!(alpha.extras.get("keys").map(String::as_str), Some("1"));
         let beta = s.items.iter().find(|i| i.label == "beta").unwrap();
-        // `anchor` absorbs the newline that follows, so a consumer can walk the
-        // spans in order without reconstructing the text between them.
-        assert_eq!(source.slice(beta.span), "\"beta\": 2\n");
+        // The last member also absorbs the closing brace of its container, which
+        // is the last thing in it, and `anchor` then absorbs the newline.
+        assert_eq!(source.slice(beta.span), "  \"beta\": 2\n}\n");
     }
 
     #[test]
@@ -1195,7 +1324,11 @@ mod tests {
         let source = Source::from_text(text);
         let s = Json.summarize(&source, &SummaryOptions::default());
         let id = s.items.iter().find(|i| i.label == "id").unwrap();
-        assert_eq!(source.slice(id.span), "\"id\": 1");
+        // The first record's object, brace included: the field is the only thing
+        // in it, so it owns the whole record rather than leaving `{` and `}`
+        // belonging to nothing.
+        assert_eq!(source.slice(id.span), "{\"id\": 1}\n");
+        assert_eq!(id.first_line, 1);
     }
 
     #[test]

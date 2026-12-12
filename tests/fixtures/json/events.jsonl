@@ -1,0 +1,400 @@
+{"ts": "2026-11-14T00:00:01.001Z", "level": "info", "msg": "handled request 1", "session_id": "s-0001"}
+{"ts": "2026-11-14T00:00:02.002Z", "level": "warn", "msg": "handled request 2", "session_id": "s-0002"}
+{"ts": "2026-11-14T00:00:03.003Z", "level": "error", "msg": "handled request 3", "session_id": "s-0003", "duration_ms": 13}
+{"ts": "2026-11-14T00:00:04.004Z", "level": "debug", "msg": "handled request 4", "session_id": "s-0004"}
+{"ts": "2026-11-14T00:00:05.005Z", "level": "info", "msg": "handled request 5", "session_id": "s-0005"}
+{"ts": "2026-11-14T00:00:06.006Z", "level": "warn", "msg": "handled request 6", "session_id": "s-0006", "duration_ms": 16}
+{"ts": "2026-11-14T00:00:07.007Z", "level": "error", "msg": "handled request 7", "session_id": "s-0007", "error": {"code": "E007", "retryable": false}}
+{"ts": "2026-11-14T00:00:08.008Z", "level": "debug", "msg": "handled request 8", "session_id": "s-0008"}
+{"ts": "2026-11-14T00:00:09.009Z", "level": "info", "msg": "handled request 9", "session_id": "s-0009", "duration_ms": 19}
+{"ts": "2026-11-14T00:00:10.010Z", "level": "warn", "msg": "handled request 10", "session_id": "s-0010"}
+{"ts": "2026-11-14T00:00:11.011Z", "level": "error", "msg": "handled request 11", "session_id": "s-0011", "http": {"method": "GET", "status": 201}}
+{"ts": "2026-11-14T00:00:12.012Z", "level": "debug", "msg": "handled request 12", "session_id": "s-0012", "duration_ms": 22}
+{"ts": "2026-11-14T00:00:13.013Z", "level": "info", "msg": "handled request 13", "session_id": "s-0013"}
+{"ts": "2026-11-14T00:00:14.014Z", "level": "warn", "msg": "handled request 14", "session_id": "s-0014", "error": {"code": "E014", "retryable": true}}
+{"ts": "2026-11-14T00:00:15.015Z", "level": "error", "msg": "handled request 15", "session_id": "s-0015", "duration_ms": 25}
+{"ts": "2026-11-14T00:00:16.016Z", "level": "debug", "msg": "handled request 16", "session_id": "s-0016"}
+{"ts": "2026-11-14T00:00:17.017Z", "level": "info", "msg": "handled request 17", "session_id": "s-0017"}
+{"ts": "2026-11-14T00:00:18.018Z", "level": "warn", "msg": "handled request 18", "session_id": "s-0018", "duration_ms": 28}
+{"ts": "2026-11-14T00:00:19.019Z", "level": "error", "msg": "handled request 19", "session_id": "s-0019"}
+{"ts": "2026-11-14T00:00:20.020Z", "level": "debug", "msg": "handled request 20", "session_id": "s-0020"}
+{"ts": "2026-11-14T00:00:21.021Z", "level": "info", "msg": "handled request 21", "session_id": "s-0021", "duration_ms": 31, "error": {"code": "E021", "retryable": false}}
+{"ts": "2026-11-14T00:00:22.022Z", "level": "warn", "msg": "handled request 22", "session_id": "s-0022", "http": {"method": "POST", "status": 500}}
+{"ts": "2026-11-14T00:00:23.023Z", "level": "error", "msg": "handled request 23", "session_id": "s-0023"}
+{"ts": "2026-11-14T00:00:24.024Z", "level": "debug", "msg": "handled request 24", "session_id": "s-0024", "duration_ms": 34}
+{"ts": "2026-11-14T00:00:25.025Z", "level": "info", "msg": "handled request 25", "session_id": "s-0025"}
+{"ts": "2026-11-14T00:00:26.026Z", "level": "warn", "msg": "handled request 26", "session_id": "s-0026"}
+{"ts": "2026-11-14T00:00:27.027Z", "level": "error", "msg": "handled request 27", "session_id": "s-0027", "duration_ms": 37}
+{"ts": "2026-11-14T00:00:28.028Z", "level": "debug", "msg": "handled request 28", "session_id": "s-0028", "error": {"code": "E028", "retryable": true}}
+{"ts": "2026-11-14T00:00:29.029Z", "level": "info", "msg": "handled request 29", "session_id": "s-0029"}
+{"ts": "2026-11-14T00:00:30.030Z", "level": "warn", "msg": "handled request 30", "session_id": "s-0030", "duration_ms": 40}
+{"ts": "2026-11-14T00:00:31.031Z", "level": "error", "msg": "handled request 31", "session_id": "s-0031"}
+{"ts": "2026-11-14T00:00:32.032Z", "level": "debug", "msg": "handled request 32", "session_id": "s-0032"}
+{"ts": "2026-11-14T00:00:33.033Z", "level": "info", "msg": "handled request 33", "session_id": "s-0033", "duration_ms": 43, "http": {"method": "GET", "status": 200}}
+{"ts": "2026-11-14T00:00:34.034Z", "level": "warn", "msg": "handled request 34", "session_id": "s-0034"}
+{"ts": "2026-11-14T00:00:35.035Z", "level": "error", "msg": "handled request 35", "session_id": "s-0035", "error": {"code": "E035", "retryable": false}}
+{"ts": "2026-11-14T00:00:36.036Z", "level": "debug", "msg": "handled request 36", "session_id": "s-0036", "duration_ms": 46}
+{"ts": "2026-11-14T00:00:37.037Z", "level": "info", "msg": "handled request 37", "session_id": "s-0000"}
+{"ts": "2026-11-14T00:00:38.038Z", "level": "warn", "msg": "handled request 38", "session_id": "s-0001"}
+{"ts": "2026-11-14T00:00:39.039Z", "level": "error", "msg": "handled request 39", "session_id": "s-0002", "duration_ms": 49}
+{"ts": "2026-11-14T00:00:40.040Z", "level": "debug", "msg": "handled request 40", "session_id": "s-0003"}
+{"ts": "2026-11-14T00:00:41.041Z", "level": "info", "msg": "handled request 41", "session_id": "s-0004"}
+{"ts": "2026-11-14T00:00:42.042Z", "level": "warn", "msg": "handled request 42", "session_id": "s-0005", "duration_ms": 52, "error": {"code": "E042", "retryable": true}}
+{"ts": "2026-11-14T00:00:43.043Z", "level": "error", "msg": "handled request 43", "session_id": "s-0006"}
+{"ts": "2026-11-14T00:00:44.044Z", "level": "debug", "msg": "handled request 44", "session_id": "s-0007", "http": {"method": "POST", "status": 404}}
+{"ts": "2026-11-14T00:00:45.045Z", "level": "info", "msg": "handled request 45", "session_id": "s-0008", "duration_ms": 55}
+{"ts": "2026-11-14T00:00:46.046Z", "level": "warn", "msg": "handled request 46", "session_id": "s-0009"}
+{"ts": "2026-11-14T00:00:47.047Z", "level": "error", "msg": "handled request 47", "session_id": "s-0010"}
+{"ts": "2026-11-14T00:00:48.048Z", "level": "debug", "msg": "handled request 48", "session_id": "s-0011", "duration_ms": 58}
+{"ts": "2026-11-14T00:00:49.049Z", "level": "info", "msg": "handled request 49", "session_id": "s-0012", "error": {"code": "E049", "retryable": false}}
+{"ts": "2026-11-14T00:00:50.050Z", "level": "warn", "msg": "handled request 50", "session_id": "s-0013"}
+{"ts": "2026-11-14T00:00:51.051Z", "level": "error", "msg": "handled request 51", "session_id": "s-0014", "duration_ms": 61}
+{"ts": "2026-11-14T00:00:52.052Z", "level": "debug", "msg": "handled request 52", "session_id": "s-0015"}
+{"ts": "2026-11-14T00:00:53.053Z", "level": "info", "msg": "handled request 53", "session_id": "s-0016"}
+{"ts": "2026-11-14T00:00:54.054Z", "level": "warn", "msg": "handled request 54", "session_id": "s-0017", "duration_ms": 64}
+{"ts": "2026-11-14T00:00:55.055Z", "level": "error", "msg": "handled request 55", "session_id": "s-0018", "http": {"method": "GET", "status": 201}}
+{"ts": "2026-11-14T00:00:56.056Z", "level": "debug", "msg": "handled request 56", "session_id": "s-0019", "error": {"code": "E056", "retryable": true}}
+{"ts": "2026-11-14T00:00:57.057Z", "level": "info", "msg": "handled request 57", "session_id": "s-0020", "duration_ms": 67}
+{"ts": "2026-11-14T00:00:58.058Z", "level": "warn", "msg": "handled request 58", "session_id": "s-0021"}
+{"ts": "2026-11-14T00:00:59.059Z", "level": "error", "msg": "handled request 59", "session_id": "s-0022"}
+{"ts": "2026-11-14T00:01:00.060Z", "level": "debug", "msg": "handled request 60", "session_id": "s-0023", "duration_ms": 70}
+{"ts": "2026-11-14T00:01:01.061Z", "level": "info", "msg": "handled request 61", "session_id": "s-0024"}
+{"ts": "2026-11-14T00:01:02.062Z", "level": "warn", "msg": "handled request 62", "session_id": "s-0025"}
+{"ts": "2026-11-14T00:01:03.063Z", "level": "error", "msg": "handled request 63", "session_id": "s-0026", "duration_ms": 73, "error": {"code": "E063", "retryable": false}}
+{"ts": "2026-11-14T00:01:04.064Z", "level": "debug", "msg": "handled request 64", "session_id": "s-0027"}
+{"ts": "2026-11-14T00:01:05.065Z", "level": "info", "msg": "handled request 65", "session_id": "s-0028"}
+{"ts": "2026-11-14T00:01:06.066Z", "level": "warn", "msg": "handled request 66", "session_id": "s-0029", "duration_ms": 76, "http": {"method": "POST", "status": 500}}
+{"ts": "2026-11-14T00:01:07.067Z", "level": "error", "msg": "handled request 67", "session_id": "s-0030"}
+{"ts": "2026-11-14T00:01:08.068Z", "level": "debug", "msg": "handled request 68", "session_id": "s-0031"}
+{"ts": "2026-11-14T00:01:09.069Z", "level": "info", "msg": "handled request 69", "session_id": "s-0032", "duration_ms": 79}
+{"ts": "2026-11-14T00:01:10.070Z", "level": "warn", "msg": "handled request 70", "session_id": "s-0033", "error": {"code": "E070", "retryable": true}}
+{"ts": "2026-11-14T00:01:11.071Z", "level": "error", "msg": "handled request 71", "session_id": "s-0034"}
+{"ts": "2026-11-14T00:01:12.072Z", "level": "debug", "msg": "handled request 72", "session_id": "s-0035", "duration_ms": 82}
+{"ts": "2026-11-14T00:01:13.073Z", "level": "info", "msg": "handled request 73", "session_id": "s-0036"}
+{"ts": "2026-11-14T00:01:14.074Z", "level": "warn", "msg": "handled request 74", "session_id": "s-0000"}
+{"ts": "2026-11-14T00:01:15.075Z", "level": "error", "msg": "handled request 75", "session_id": "s-0001", "duration_ms": 85}
+{"ts": "2026-11-14T00:01:16.076Z", "level": "debug", "msg": "handled request 76", "session_id": "s-0002"}
+{"ts": "2026-11-14T00:01:17.077Z", "level": "info", "msg": "handled request 77", "session_id": "s-0003", "error": {"code": "E077", "retryable": false}, "http": {"method": "POST", "status": 201}}
+{"ts": "2026-11-14T00:01:18.078Z", "level": "warn", "msg": "handled request 78", "session_id": "s-0004", "duration_ms": 88}
+{"ts": "2026-11-14T00:01:19.079Z", "level": "error", "msg": "handled request 79", "session_id": "s-0005"}
+{"ts": "2026-11-14T00:01:20.080Z", "level": "debug", "msg": "handled request 80", "session_id": "s-0006"}
+{"ts": "2026-11-14T00:01:21.081Z", "level": "info", "msg": "handled request 81", "session_id": "s-0007", "duration_ms": 91}
+{"ts": "2026-11-14T00:01:22.082Z", "level": "warn", "msg": "handled request 82", "session_id": "s-0008"}
+{"ts": "2026-11-14T00:01:23.083Z", "level": "error", "msg": "handled request 83", "session_id": "s-0009"}
+{"ts": "2026-11-14T00:01:24.084Z", "level": "debug", "msg": "handled request 84", "session_id": "s-0010", "duration_ms": 94, "error": {"code": "E084", "retryable": true}}
+{"ts": "2026-11-14T00:01:25.085Z", "level": "info", "msg": "handled request 85", "session_id": "s-0011"}
+{"ts": "2026-11-14T00:01:26.086Z", "level": "warn", "msg": "handled request 86", "session_id": "s-0012"}
+{"ts": "2026-11-14T00:01:27.087Z", "level": "error", "msg": "handled request 87", "session_id": "s-0013", "duration_ms": 97}
+{"ts": "2026-11-14T00:01:28.088Z", "level": "debug", "msg": "handled request 88", "session_id": "s-0014", "http": {"method": "GET", "status": 201}}
+{"ts": "2026-11-14T00:01:29.089Z", "level": "info", "msg": "handled request 89", "session_id": "s-0015"}
+{"ts": "2026-11-14T00:01:30.090Z", "level": "warn", "msg": "handled request 90", "session_id": "s-0016", "duration_ms": 100}
+{"ts": "2026-11-14T00:01:31.091Z", "level": "error", "msg": "handled request 91", "session_id": "s-0017", "error": {"code": "E091", "retryable": false}}
+{"ts": "2026-11-14T00:01:32.092Z", "level": "debug", "msg": "handled request 92", "session_id": "s-0018"}
+{"ts": "2026-11-14T00:01:33.093Z", "level": "info", "msg": "handled request 93", "session_id": "s-0019", "duration_ms": 103}
+{"ts": "2026-11-14T00:01:34.094Z", "level": "warn", "msg": "handled request 94", "session_id": "s-0020"}
+{"ts": "2026-11-14T00:01:35.095Z", "level": "error", "msg": "handled request 95", "session_id": "s-0021"}
+{"ts": "2026-11-14T00:01:36.096Z", "level": "debug", "msg": "handled request 96", "session_id": "s-0022", "duration_ms": 106}
+{"ts": "2026-11-14T00:01:37.097Z", "level": "info", "msg": "handled request 97", "session_id": "s-0023"}
+{"ts": "2026-11-14T00:01:38.098Z", "level": "warn", "msg": "handled request 98", "session_id": "s-0024", "error": {"code": "E098", "retryable": true}}
+{"ts": "2026-11-14T00:01:39.099Z", "level": "error", "msg": "handled request 99", "session_id": "s-0025", "duration_ms": 109, "http": {"method": "POST", "status": 200}}
+{"ts": "2026-11-14T00:01:40.100Z", "level": "debug", "msg": "handled request 100", "session_id": "s-0026"}
+{"ts": "2026-11-14T00:01:41.101Z", "level": "info", "msg": "handled request 101", "session_id": "s-0027"}
+{"ts": "2026-11-14T00:01:42.102Z", "level": "warn", "msg": "handled request 102", "session_id": "s-0028", "duration_ms": 112}
+{"ts": "2026-11-14T00:01:43.103Z", "level": "error", "msg": "handled request 103", "session_id": "s-0029"}
+{"ts": "2026-11-14T00:01:44.104Z", "level": "debug", "msg": "handled request 104", "session_id": "s-0030"}
+{"ts": "2026-11-14T00:01:45.105Z", "level": "info", "msg": "handled request 105", "session_id": "s-0031", "duration_ms": 115, "error": {"code": "E105", "retryable": false}}
+{"ts": "2026-11-14T00:01:46.106Z", "level": "warn", "msg": "handled request 106", "session_id": "s-0032"}
+{"ts": "2026-11-14T00:01:47.107Z", "level": "error", "msg": "handled request 107", "session_id": "s-0033"}
+{"ts": "2026-11-14T00:01:48.108Z", "level": "debug", "msg": "handled request 108", "session_id": "s-0034", "duration_ms": 118}
+{"ts": "2026-11-14T00:01:49.109Z", "level": "info", "msg": "handled request 109", "session_id": "s-0035"}
+{"ts": "2026-11-14T00:01:50.110Z", "level": "warn", "msg": "handled request 110", "session_id": "s-0036", "http": {"method": "GET", "status": 201}}
+{"ts": "2026-11-14T00:01:51.111Z", "level": "error", "msg": "handled request 111", "session_id": "s-0000", "duration_ms": 121}
+{"ts": "2026-11-14T00:01:52.112Z", "level": "debug", "msg": "handled request 112", "session_id": "s-0001", "error": {"code": "E112", "retryable": true}}
+{"ts": "2026-11-14T00:01:53.113Z", "level": "info", "msg": "handled request 113", "session_id": "s-0002"}
+{"ts": "2026-11-14T00:01:54.114Z", "level": "warn", "msg": "handled request 114", "session_id": "s-0003", "duration_ms": 124}
+{"ts": "2026-11-14T00:01:55.115Z", "level": "error", "msg": "handled request 115", "session_id": "s-0004"}
+{"ts": "2026-11-14T00:01:56.116Z", "level": "debug", "msg": "handled request 116", "session_id": "s-0005"}
+{"ts": "2026-11-14T00:01:57.117Z", "level": "info", "msg": "handled request 117", "session_id": "s-0006", "duration_ms": 127}
+{"ts": "2026-11-14T00:01:58.118Z", "level": "warn", "msg": "handled request 118", "session_id": "s-0007"}
+{"ts": "2026-11-14T00:01:59.119Z", "level": "error", "msg": "handled request 119", "session_id": "s-0008", "error": {"code": "E119", "retryable": false}}
+{"ts": "2026-11-14T00:02:00.120Z", "level": "debug", "msg": "handled request 120", "session_id": "s-0009", "duration_ms": 130}
+{"ts": "2026-11-14T00:02:01.121Z", "level": "info", "msg": "handled request 121", "session_id": "s-0010", "http": {"method": "GET", "status": 404}}
+{"ts": "2026-11-14T00:02:02.122Z", "level": "warn", "msg": "handled request 122", "session_id": "s-0011"}
+{"ts": "2026-11-14T00:02:03.123Z", "level": "error", "msg": "handled request 123", "session_id": "s-0012", "duration_ms": 133}
+{"ts": "2026-11-14T00:02:04.124Z", "level": "debug", "msg": "handled request 124", "session_id": "s-0013"}
+{"ts": "2026-11-14T00:02:05.125Z", "level": "info", "msg": "handled request 125", "session_id": "s-0014"}
+{"ts": "2026-11-14T00:02:06.126Z", "level": "warn", "msg": "handled request 126", "session_id": "s-0015", "duration_ms": 136, "error": {"code": "E126", "retryable": true}}
+{"ts": "2026-11-14T00:02:07.127Z", "level": "error", "msg": "handled request 127", "session_id": "s-0016"}
+{"ts": "2026-11-14T00:02:08.128Z", "level": "debug", "msg": "handled request 128", "session_id": "s-0017"}
+{"ts": "2026-11-14T00:02:09.129Z", "level": "info", "msg": "handled request 129", "session_id": "s-0018", "duration_ms": 139}
+{"ts": "2026-11-14T00:02:10.130Z", "level": "warn", "msg": "handled request 130", "session_id": "s-0019"}
+{"ts": "2026-11-14T00:02:11.131Z", "level": "error", "msg": "handled request 131", "session_id": "s-0020"}
+{"ts": "2026-11-14T00:02:12.132Z", "level": "debug", "msg": "handled request 132", "session_id": "s-0021", "duration_ms": 142, "http": {"method": "GET", "status": 404}}
+{"ts": "2026-11-14T00:02:13.133Z", "level": "info", "msg": "handled request 133", "session_id": "s-0022", "error": {"code": "E133", "retryable": false}}
+{"ts": "2026-11-14T00:02:14.134Z", "level": "warn", "msg": "handled request 134", "session_id": "s-0023"}
+{"ts": "2026-11-14T00:02:15.135Z", "level": "error", "msg": "handled request 135", "session_id": "s-0024", "duration_ms": 145}
+{"ts": "2026-11-14T00:02:16.136Z", "level": "debug", "msg": "handled request 136", "session_id": "s-0025"}
+{"ts": "2026-11-14T00:02:17.137Z", "level": "info", "msg": "handled request 137", "session_id": "s-0026"}
+{"ts": "2026-11-14T00:02:18.138Z", "level": "warn", "msg": "handled request 138", "session_id": "s-0027", "duration_ms": 148}
+{"ts": "2026-11-14T00:02:19.139Z", "level": "error", "msg": "handled request 139", "session_id": "s-0028"}
+{"ts": "2026-11-14T00:02:20.140Z", "level": "debug", "msg": "handled request 140", "session_id": "s-0029", "error": {"code": "E140", "retryable": true}}
+{"ts": "2026-11-14T00:02:21.141Z", "level": "info", "msg": "handled request 141", "session_id": "s-0030", "duration_ms": 151}
+{"ts": "2026-11-14T00:02:22.142Z", "level": "warn", "msg": "handled request 142", "session_id": "s-0031"}
+{"ts": "2026-11-14T00:02:23.143Z", "level": "error", "msg": "handled request 143", "session_id": "s-0032", "http": {"method": "POST", "status": 500}}
+{"ts": "2026-11-14T00:02:24.144Z", "level": "debug", "msg": "handled request 144", "session_id": "s-0033", "duration_ms": 154}
+{"ts": "2026-11-14T00:02:25.145Z", "level": "info", "msg": "handled request 145", "session_id": "s-0034"}
+{"ts": "2026-11-14T00:02:26.146Z", "level": "warn", "msg": "handled request 146", "session_id": "s-0035"}
+{"ts": "2026-11-14T00:02:27.147Z", "level": "error", "msg": "handled request 147", "session_id": "s-0036", "duration_ms": 157, "error": {"code": "E147", "retryable": false}}
+{"ts": "2026-11-14T00:02:28.148Z", "level": "debug", "msg": "handled request 148", "session_id": "s-0000"}
+{"ts": "2026-11-14T00:02:29.149Z", "level": "info", "msg": "handled request 149", "session_id": "s-0001"}
+{"ts": "2026-11-14T00:02:30.150Z", "level": "warn", "msg": "handled request 150", "session_id": "s-0002", "duration_ms": 160}
+{"ts": "2026-11-14T00:02:31.151Z", "level": "error", "msg": "handled request 151", "session_id": "s-0003"}
+{"ts": "2026-11-14T00:02:32.152Z", "level": "debug", "msg": "handled request 152", "session_id": "s-0004"}
+{"ts": "2026-11-14T00:02:33.153Z", "level": "info", "msg": "handled request 153", "session_id": "s-0005", "duration_ms": 163}
+{"ts": "2026-11-14T00:02:34.154Z", "level": "warn", "msg": "handled request 154", "session_id": "s-0006", "error": {"code": "E154", "retryable": true}, "http": {"method": "POST", "status": 500}}
+{"ts": "2026-11-14T00:02:35.155Z", "level": "error", "msg": "handled request 155", "session_id": "s-0007"}
+{"ts": "2026-11-14T00:02:36.156Z", "level": "debug", "msg": "handled request 156", "session_id": "s-0008", "duration_ms": 166}
+{"ts": "2026-11-14T00:02:37.157Z", "level": "info", "msg": "handled request 157", "session_id": "s-0009"}
+{"ts": "2026-11-14T00:02:38.158Z", "level": "warn", "msg": "handled request 158", "session_id": "s-0010"}
+{"ts": "2026-11-14T00:02:39.159Z", "level": "error", "msg": "handled request 159", "session_id": "s-0011", "duration_ms": 169}
+{"ts": "2026-11-14T00:02:40.160Z", "level": "debug", "msg": "handled request 160", "session_id": "s-0012"}
+{"ts": "2026-11-14T00:02:41.161Z", "level": "info", "msg": "handled request 161", "session_id": "s-0013", "error": {"code": "E161", "retryable": false}}
+{"ts": "2026-11-14T00:02:42.162Z", "level": "warn", "msg": "handled request 162", "session_id": "s-0014", "duration_ms": 172}
+{"ts": "2026-11-14T00:02:43.163Z", "level": "error", "msg": "handled request 163", "session_id": "s-0015"}
+{"ts": "2026-11-14T00:02:44.164Z", "level": "debug", "msg": "handled request 164", "session_id": "s-0016"}
+{"ts": "2026-11-14T00:02:45.165Z", "level": "info", "msg": "handled request 165", "session_id": "s-0017", "duration_ms": 175, "http": {"method": "POST", "status": 201}}
+{"ts": "2026-11-14T00:02:46.166Z", "level": "warn", "msg": "handled request 166", "session_id": "s-0018"}
+{"ts": "2026-11-14T00:02:47.167Z", "level": "error", "msg": "handled request 167", "session_id": "s-0019"}
+{"ts": "2026-11-14T00:02:48.168Z", "level": "debug", "msg": "handled request 168", "session_id": "s-0020", "duration_ms": 178, "error": {"code": "E168", "retryable": true}}
+{"ts": "2026-11-14T00:02:49.169Z", "level": "info", "msg": "handled request 169", "session_id": "s-0021"}
+{"ts": "2026-11-14T00:02:50.170Z", "level": "warn", "msg": "handled request 170", "session_id": "s-0022"}
+{"ts": "2026-11-14T00:02:51.171Z", "level": "error", "msg": "handled request 171", "session_id": "s-0023", "duration_ms": 181}
+{"ts": "2026-11-14T00:02:52.172Z", "level": "debug", "msg": "handled request 172", "session_id": "s-0024"}
+{"ts": "2026-11-14T00:02:53.173Z", "level": "info", "msg": "handled request 173", "session_id": "s-0025"}
+{"ts": "2026-11-14T00:02:54.174Z", "level": "warn", "msg": "handled request 174", "session_id": "s-0026", "duration_ms": 184}
+{"ts": "2026-11-14T00:02:55.175Z", "level": "error", "msg": "handled request 175", "session_id": "s-0027", "error": {"code": "E175", "retryable": false}}
+{"ts": "2026-11-14T00:02:56.176Z", "level": "debug", "msg": "handled request 176", "session_id": "s-0028", "http": {"method": "POST", "status": 200}}
+{"ts": "2026-11-14T00:02:57.177Z", "level": "info", "msg": "handled request 177", "session_id": "s-0029", "duration_ms": 187}
+{"ts": "2026-11-14T00:02:58.178Z", "level": "warn", "msg": "handled request 178", "session_id": "s-0030"}
+{"ts": "2026-11-14T00:02:59.179Z", "level": "error", "msg": "handled request 179", "session_id": "s-0031"}
+{"ts": "2026-11-14T00:03:00.180Z", "level": "debug", "msg": "handled request 180", "session_id": "s-0032", "duration_ms": 190}
+{"ts": "2026-11-14T00:03:01.181Z", "level": "info", "msg": "handled request 181", "session_id": "s-0033"}
+{"ts": "2026-11-14T00:03:02.182Z", "level": "warn", "msg": "handled request 182", "session_id": "s-0034", "error": {"code": "E182", "retryable": true}}
+{"ts": "2026-11-14T00:03:03.183Z", "level": "error", "msg": "handled request 183", "session_id": "s-0035", "duration_ms": 193}
+{"ts": "2026-11-14T00:03:04.184Z", "level": "debug", "msg": "handled request 184", "session_id": "s-0036"}
+{"ts": "2026-11-14T00:03:05.185Z", "level": "info", "msg": "handled request 185", "session_id": "s-0000"}
+{"ts": "2026-11-14T00:03:06.186Z", "level": "warn", "msg": "handled request 186", "session_id": "s-0001", "duration_ms": 196}
+{"ts": "2026-11-14T00:03:07.187Z", "level": "error", "msg": "handled request 187", "session_id": "s-0002", "http": {"method": "GET", "status": 201}}
+{"ts": "2026-11-14T00:03:08.188Z", "level": "debug", "msg": "handled request 188", "session_id": "s-0003"}
+{"ts": "2026-11-14T00:03:09.189Z", "level": "info", "msg": "handled request 189", "session_id": "s-0004", "duration_ms": 199, "error": {"code": "E189", "retryable": false}}
+{"ts": "2026-11-14T00:03:10.190Z", "level": "warn", "msg": "handled request 190", "session_id": "s-0005"}
+{"ts": "2026-11-14T00:03:11.191Z", "level": "error", "msg": "handled request 191", "session_id": "s-0006"}
+{"ts": "2026-11-14T00:03:12.192Z", "level": "debug", "msg": "handled request 192", "session_id": "s-0007", "duration_ms": 202}
+{"ts": "2026-11-14T00:03:13.193Z", "level": "info", "msg": "handled request 193", "session_id": "s-0008"}
+{"ts": "2026-11-14T00:03:14.194Z", "level": "warn", "msg": "handled request 194", "session_id": "s-0009"}
+{"ts": "2026-11-14T00:03:15.195Z", "level": "error", "msg": "handled request 195", "session_id": "s-0010", "duration_ms": 205}
+{"ts": "2026-11-14T00:03:16.196Z", "level": "debug", "msg": "handled request 196", "session_id": "s-0011", "error": {"code": "E196", "retryable": true}}
+{"ts": "2026-11-14T00:03:17.197Z", "level": "info", "msg": "handled request 197", "session_id": "s-0012"}
+{"ts": "2026-11-14T00:03:18.198Z", "level": "warn", "msg": "handled request 198", "session_id": "s-0013", "duration_ms": 208, "http": {"method": "POST", "status": 201}}
+{"ts": "2026-11-14T00:03:19.199Z", "level": "error", "msg": "handled request 199", "session_id": "s-0014"}
+{"ts": "2026-11-14T00:03:20.200Z", "level": "debug", "msg": "handled request 200", "session_id": "s-0015"}
+{"ts": "2026-11-14T00:03:21.201Z", "level": "info", "msg": "handled request 201", "session_id": "s-0016", "duration_ms": 211}
+{"ts": "2026-11-14T00:03:22.202Z", "level": "warn", "msg": "handled request 202", "session_id": "s-0017"}
+{"ts": "2026-11-14T00:03:23.203Z", "level": "error", "msg": "handled request 203", "session_id": "s-0018", "error": {"code": "E003", "retryable": false}}
+{"ts": "2026-11-14T00:03:24.204Z", "level": "debug", "msg": "handled request 204", "session_id": "s-0019", "duration_ms": 214}
+{"ts": "2026-11-14T00:03:25.205Z", "level": "info", "msg": "handled request 205", "session_id": "s-0020"}
+{"ts": "2026-11-14T00:03:26.206Z", "level": "warn", "msg": "handled request 206", "session_id": "s-0021"}
+{"ts": "2026-11-14T00:03:27.207Z", "level": "error", "msg": "handled request 207", "session_id": "s-0022", "duration_ms": 217}
+{"ts": "2026-11-14T00:03:28.208Z", "level": "debug", "msg": "handled request 208", "session_id": "s-0023"}
+{"ts": "2026-11-14T00:03:29.209Z", "level": "info", "msg": "handled request 209", "session_id": "s-0024", "http": {"method": "POST", "status": 500}}
+{"ts": "2026-11-14T00:03:30.210Z", "level": "warn", "msg": "handled request 210", "session_id": "s-0025", "duration_ms": 220, "error": {"code": "E010", "retryable": true}}
+{"ts": "2026-11-14T00:03:31.211Z", "level": "error", "msg": "handled request 211", "session_id": "s-0026"}
+{"ts": "2026-11-14T00:03:32.212Z", "level": "debug", "msg": "handled request 212", "session_id": "s-0027"}
+{"ts": "2026-11-14T00:03:33.213Z", "level": "info", "msg": "handled request 213", "session_id": "s-0028", "duration_ms": 223}
+{"ts": "2026-11-14T00:03:34.214Z", "level": "warn", "msg": "handled request 214", "session_id": "s-0029"}
+{"ts": "2026-11-14T00:03:35.215Z", "level": "error", "msg": "handled request 215", "session_id": "s-0030"}
+{"ts": "2026-11-14T00:03:36.216Z", "level": "debug", "msg": "handled request 216", "session_id": "s-0031", "duration_ms": 226}
+{"ts": "2026-11-14T00:03:37.217Z", "level": "info", "msg": "handled request 217", "session_id": "s-0032", "error": {"code": "E017", "retryable": false}}
+{"ts": "2026-11-14T00:03:38.218Z", "level": "warn", "msg": "handled request 218", "session_id": "s-0033"}
+{"ts": "2026-11-14T00:03:39.219Z", "level": "error", "msg": "handled request 219", "session_id": "s-0034", "duration_ms": 229}
+{"ts": "2026-11-14T00:03:40.220Z", "level": "debug", "msg": "handled request 220", "session_id": "s-0035", "http": {"method": "POST", "status": 500}}
+{"ts": "2026-11-14T00:03:41.221Z", "level": "info", "msg": "handled request 221", "session_id": "s-0036"}
+{"ts": "2026-11-14T00:03:42.222Z", "level": "warn", "msg": "handled request 222", "session_id": "s-0000", "duration_ms": 232}
+{"ts": "2026-11-14T00:03:43.223Z", "level": "error", "msg": "handled request 223", "session_id": "s-0001"}
+{"ts": "2026-11-14T00:03:44.224Z", "level": "debug", "msg": "handled request 224", "session_id": "s-0002", "error": {"code": "E024", "retryable": true}}
+{"ts": "2026-11-14T00:03:45.225Z", "level": "info", "msg": "handled request 225", "session_id": "s-0003", "duration_ms": 235}
+{"ts": "2026-11-14T00:03:46.226Z", "level": "warn", "msg": "handled request 226", "session_id": "s-0004"}
+{"ts": "2026-11-14T00:03:47.227Z", "level": "error", "msg": "handled request 227", "session_id": "s-0005"}
+{"ts": "2026-11-14T00:03:48.228Z", "level": "debug", "msg": "handled request 228", "session_id": "s-0006", "duration_ms": 238}
+{"ts": "2026-11-14T00:03:49.229Z", "level": "info", "msg": "handled request 229", "session_id": "s-0007"}
+{"ts": "2026-11-14T00:03:50.230Z", "level": "warn", "msg": "handled request 230", "session_id": "s-0008"}
+{"ts": "2026-11-14T00:03:51.231Z", "level": "error", "msg": "handled request 231", "session_id": "s-0009", "duration_ms": 241, "error": {"code": "E031", "retryable": false}, "http": {"method": "POST", "status": 404}}
+{"ts": "2026-11-14T00:03:52.232Z", "level": "debug", "msg": "handled request 232", "session_id": "s-0010"}
+{"ts": "2026-11-14T00:03:53.233Z", "level": "info", "msg": "handled request 233", "session_id": "s-0011"}
+{"ts": "2026-11-14T00:03:54.234Z", "level": "warn", "msg": "handled request 234", "session_id": "s-0012", "duration_ms": 244}
+{"ts": "2026-11-14T00:03:55.235Z", "level": "error", "msg": "handled request 235", "session_id": "s-0013"}
+{"ts": "2026-11-14T00:03:56.236Z", "level": "debug", "msg": "handled request 236", "session_id": "s-0014"}
+{"ts": "2026-11-14T00:03:57.237Z", "level": "info", "msg": "handled request 237", "session_id": "s-0015", "duration_ms": 247}
+{"ts": "2026-11-14T00:03:58.238Z", "level": "warn", "msg": "handled request 238", "session_id": "s-0016", "error": {"code": "E038", "retryable": true}}
+{"ts": "2026-11-14T00:03:59.239Z", "level": "error", "msg": "handled request 239", "session_id": "s-0017"}
+{"ts": "2026-11-14T00:04:00.240Z", "level": "debug", "msg": "handled request 240", "session_id": "s-0018", "duration_ms": 250}
+{"ts": "2026-11-14T00:04:01.241Z", "level": "info", "msg": "handled request 241", "session_id": "s-0019"}
+{"ts": "2026-11-14T00:04:02.242Z", "level": "warn", "msg": "handled request 242", "session_id": "s-0020", "http": {"method": "POST", "status": 201}}
+{"ts": "2026-11-14T00:04:03.243Z", "level": "error", "msg": "handled request 243", "session_id": "s-0021", "duration_ms": 253}
+{"ts": "2026-11-14T00:04:04.244Z", "level": "debug", "msg": "handled request 244", "session_id": "s-0022"}
+{"ts": "2026-11-14T00:04:05.245Z", "level": "info", "msg": "handled request 245", "session_id": "s-0023", "error": {"code": "E045", "retryable": false}}
+{"ts": "2026-11-14T00:04:06.246Z", "level": "warn", "msg": "handled request 246", "session_id": "s-0024", "duration_ms": 256}
+{"ts": "2026-11-14T00:04:07.247Z", "level": "error", "msg": "handled request 247", "session_id": "s-0025"}
+{"ts": "2026-11-14T00:04:08.248Z", "level": "debug", "msg": "handled request 248", "session_id": "s-0026"}
+{"ts": "2026-11-14T00:04:09.249Z", "level": "info", "msg": "handled request 249", "session_id": "s-0027", "duration_ms": 259}
+{"ts": "2026-11-14T00:04:10.250Z", "level": "warn", "msg": "handled request 250", "session_id": "s-0028"}
+{"ts": "2026-11-14T00:04:11.251Z", "level": "error", "msg": "handled request 251", "session_id": "s-0029"}
+{"ts": "2026-11-14T00:04:12.252Z", "level": "debug", "msg": "handled request 252", "session_id": "s-0030", "duration_ms": 262, "error": {"code": "E052", "retryable": true}}
+{"ts": "2026-11-14T00:04:13.253Z", "level": "info", "msg": "handled request 253", "session_id": "s-0031", "http": {"method": "POST", "status": 200}}
+{"ts": "2026-11-14T00:04:14.254Z", "level": "warn", "msg": "handled request 254", "session_id": "s-0032"}
+{"ts": "2026-11-14T00:04:15.255Z", "level": "error", "msg": "handled request 255", "session_id": "s-0033", "duration_ms": 265}
+{"ts": "2026-11-14T00:04:16.256Z", "level": "debug", "msg": "handled request 256", "session_id": "s-0034"}
+{"ts": "2026-11-14T00:04:17.257Z", "level": "info", "msg": "handled request 257", "session_id": "s-0035"}
+{"ts": "2026-11-14T00:04:18.258Z", "level": "warn", "msg": "handled request 258", "session_id": "s-0036", "duration_ms": 268}
+{"ts": "2026-11-14T00:04:19.259Z", "level": "error", "msg": "handled request 259", "session_id": "s-0000", "error": {"code": "E059", "retryable": false}}
+{"ts": "2026-11-14T00:04:20.260Z", "level": "debug", "msg": "handled request 260", "session_id": "s-0001"}
+{"ts": "2026-11-14T00:04:21.261Z", "level": "info", "msg": "handled request 261", "session_id": "s-0002", "duration_ms": 271}
+{"ts": "2026-11-14T00:04:22.262Z", "level": "warn", "msg": "handled request 262", "session_id": "s-0003"}
+{"ts": "2026-11-14T00:04:23.263Z", "level": "error", "msg": "handled request 263", "session_id": "s-0004"}
+{"ts": "2026-11-14T00:04:24.264Z", "level": "debug", "msg": "handled request 264", "session_id": "s-0005", "duration_ms": 274, "http": {"method": "POST", "status": 201}}
+{"ts": "2026-11-14T00:04:25.265Z", "level": "info", "msg": "handled request 265", "session_id": "s-0006"}
+{"ts": "2026-11-14T00:04:26.266Z", "level": "warn", "msg": "handled request 266", "session_id": "s-0007", "error": {"code": "E066", "retryable": true}}
+{"ts": "2026-11-14T00:04:27.267Z", "level": "error", "msg": "handled request 267", "session_id": "s-0008", "duration_ms": 277}
+{"ts": "2026-11-14T00:04:28.268Z", "level": "debug", "msg": "handled request 268", "session_id": "s-0009"}
+{"ts": "2026-11-14T00:04:29.269Z", "level": "info", "msg": "handled request 269", "session_id": "s-0010"}
+{"ts": "2026-11-14T00:04:30.270Z", "level": "warn", "msg": "handled request 270", "session_id": "s-0011", "duration_ms": 280}
+{"ts": "2026-11-14T00:04:31.271Z", "level": "error", "msg": "handled request 271", "session_id": "s-0012"}
+{"ts": "2026-11-14T00:04:32.272Z", "level": "debug", "msg": "handled request 272", "session_id": "s-0013"}
+{"ts": "2026-11-14T00:04:33.273Z", "level": "info", "msg": "handled request 273", "session_id": "s-0014", "duration_ms": 283, "error": {"code": "E073", "retryable": false}}
+{"ts": "2026-11-14T00:04:34.274Z", "level": "warn", "msg": "handled request 274", "session_id": "s-0015"}
+{"ts": "2026-11-14T00:04:35.275Z", "level": "error", "msg": "handled request 275", "session_id": "s-0016", "http": {"method": "POST", "status": 200}}
+{"ts": "2026-11-14T00:04:36.276Z", "level": "debug", "msg": "handled request 276", "session_id": "s-0017", "duration_ms": 286}
+{"ts": "2026-11-14T00:04:37.277Z", "level": "info", "msg": "handled request 277", "session_id": "s-0018"}
+{"ts": "2026-11-14T00:04:38.278Z", "level": "warn", "msg": "handled request 278", "session_id": "s-0019"}
+{"ts": "2026-11-14T00:04:39.279Z", "level": "error", "msg": "handled request 279", "session_id": "s-0020", "duration_ms": 289}
+{"ts": "2026-11-14T00:04:40.280Z", "level": "debug", "msg": "handled request 280", "session_id": "s-0021", "error": {"code": "E080", "retryable": true}}
+{"ts": "2026-11-14T00:04:41.281Z", "level": "info", "msg": "handled request 281", "session_id": "s-0022"}
+{"ts": "2026-11-14T00:04:42.282Z", "level": "warn", "msg": "handled request 282", "session_id": "s-0023", "duration_ms": 292}
+{"ts": "2026-11-14T00:04:43.283Z", "level": "error", "msg": "handled request 283", "session_id": "s-0024"}
+{"ts": "2026-11-14T00:04:44.284Z", "level": "debug", "msg": "handled request 284", "session_id": "s-0025"}
+{"ts": "2026-11-14T00:04:45.285Z", "level": "info", "msg": "handled request 285", "session_id": "s-0026", "duration_ms": 295}
+{"ts": "2026-11-14T00:04:46.286Z", "level": "warn", "msg": "handled request 286", "session_id": "s-0027", "http": {"method": "GET", "status": 404}}
+{"ts": "2026-11-14T00:04:47.287Z", "level": "error", "msg": "handled request 287", "session_id": "s-0028", "error": {"code": "E087", "retryable": false}}
+{"ts": "2026-11-14T00:04:48.288Z", "level": "debug", "msg": "handled request 288", "session_id": "s-0029", "duration_ms": 298}
+{"ts": "2026-11-14T00:04:49.289Z", "level": "info", "msg": "handled request 289", "session_id": "s-0030"}
+{"ts": "2026-11-14T00:04:50.290Z", "level": "warn", "msg": "handled request 290", "session_id": "s-0031"}
+{"ts": "2026-11-14T00:04:51.291Z", "level": "error", "msg": "handled request 291", "session_id": "s-0032", "duration_ms": 301}
+{"ts": "2026-11-14T00:04:52.292Z", "level": "debug", "msg": "handled request 292", "session_id": "s-0033"}
+{"ts": "2026-11-14T00:04:53.293Z", "level": "info", "msg": "handled request 293", "session_id": "s-0034"}
+{"ts": "2026-11-14T00:04:54.294Z", "level": "warn", "msg": "handled request 294", "session_id": "s-0035", "duration_ms": 304, "error": {"code": "E094", "retryable": true}}
+{"ts": "2026-11-14T00:04:55.295Z", "level": "error", "msg": "handled request 295", "session_id": "s-0036"}
+{"ts": "2026-11-14T00:04:56.296Z", "level": "debug", "msg": "handled request 296", "session_id": "s-0000"}
+{"ts": "2026-11-14T00:04:57.297Z", "level": "info", "msg": "handled request 297", "session_id": "s-0001", "duration_ms": 307, "http": {"method": "POST", "status": 200}}
+{"ts": "2026-11-14T00:04:58.298Z", "level": "warn", "msg": "handled request 298", "session_id": "s-0002"}
+{"ts": "2026-11-14T00:04:59.299Z", "level": "error", "msg": "handled request 299", "session_id": "s-0003"}
+{"ts": "2026-11-14T00:05:00.300Z", "level": "debug", "msg": "handled request 300", "session_id": "s-0004", "duration_ms": 310}
+{"ts": "2026-11-14T00:05:01.301Z", "level": "info", "msg": "handled request 301", "session_id": "s-0005", "error": {"code": "E101", "retryable": false}}
+{"ts": "2026-11-14T00:05:02.302Z", "level": "warn", "msg": "handled request 302", "session_id": "s-0006"}
+{"ts": "2026-11-14T00:05:03.303Z", "level": "error", "msg": "handled request 303", "session_id": "s-0007", "duration_ms": 313}
+{"ts": "2026-11-14T00:05:04.304Z", "level": "debug", "msg": "handled request 304", "session_id": "s-0008"}
+{"ts": "2026-11-14T00:05:05.305Z", "level": "info", "msg": "handled request 305", "session_id": "s-0009"}
+{"ts": "2026-11-14T00:05:06.306Z", "level": "warn", "msg": "handled request 306", "session_id": "s-0010", "duration_ms": 316}
+{"ts": "2026-11-14T00:05:07.307Z", "level": "error", "msg": "handled request 307", "session_id": "s-0011"}
+{"ts": "2026-11-14T00:05:08.308Z", "level": "debug", "msg": "handled request 308", "session_id": "s-0012", "error": {"code": "E108", "retryable": true}, "http": {"method": "GET", "status": 500}}
+{"ts": "2026-11-14T00:05:09.309Z", "level": "info", "msg": "handled request 309", "session_id": "s-0013", "duration_ms": 319}
+{"ts": "2026-11-14T00:05:10.310Z", "level": "warn", "msg": "handled request 310", "session_id": "s-0014"}
+{"ts": "2026-11-14T00:05:11.311Z", "level": "error", "msg": "handled request 311", "session_id": "s-0015"}
+{"ts": "2026-11-14T00:05:12.312Z", "level": "debug", "msg": "handled request 312", "session_id": "s-0016", "duration_ms": 322}
+{"ts": "2026-11-14T00:05:13.313Z", "level": "info", "msg": "handled request 313", "session_id": "s-0017"}
+{"ts": "2026-11-14T00:05:14.314Z", "level": "warn", "msg": "handled request 314", "session_id": "s-0018"}
+{"ts": "2026-11-14T00:05:15.315Z", "level": "error", "msg": "handled request 315", "session_id": "s-0019", "duration_ms": 325, "error": {"code": "E115", "retryable": false}}
+{"ts": "2026-11-14T00:05:16.316Z", "level": "debug", "msg": "handled request 316", "session_id": "s-0020"}
+{"ts": "2026-11-14T00:05:17.317Z", "level": "info", "msg": "handled request 317", "session_id": "s-0021"}
+{"ts": "2026-11-14T00:05:18.318Z", "level": "warn", "msg": "handled request 318", "session_id": "s-0022", "duration_ms": 328}
+{"ts": "2026-11-14T00:05:19.319Z", "level": "error", "msg": "handled request 319", "session_id": "s-0023", "http": {"method": "POST", "status": 200}}
+{"ts": "2026-11-14T00:05:20.320Z", "level": "debug", "msg": "handled request 320", "session_id": "s-0024"}
+{"ts": "2026-11-14T00:05:21.321Z", "level": "info", "msg": "handled request 321", "session_id": "s-0025", "duration_ms": 331}
+{"ts": "2026-11-14T00:05:22.322Z", "level": "warn", "msg": "handled request 322", "session_id": "s-0026", "error": {"code": "E122", "retryable": true}}
+{"ts": "2026-11-14T00:05:23.323Z", "level": "error", "msg": "handled request 323", "session_id": "s-0027"}
+{"ts": "2026-11-14T00:05:24.324Z", "level": "debug", "msg": "handled request 324", "session_id": "s-0028", "duration_ms": 334}
+{"ts": "2026-11-14T00:05:25.325Z", "level": "info", "msg": "handled request 325", "session_id": "s-0029"}
+{"ts": "2026-11-14T00:05:26.326Z", "level": "warn", "msg": "handled request 326", "session_id": "s-0030"}
+{"ts": "2026-11-14T00:05:27.327Z", "level": "error", "msg": "handled request 327", "session_id": "s-0031", "duration_ms": 337}
+{"ts": "2026-11-14T00:05:28.328Z", "level": "debug", "msg": "handled request 328", "session_id": "s-0032"}
+{"ts": "2026-11-14T00:05:29.329Z", "level": "info", "msg": "handled request 329", "session_id": "s-0033", "error": {"code": "E129", "retryable": false}}
+{"ts": "2026-11-14T00:05:30.330Z", "level": "warn", "msg": "handled request 330", "session_id": "s-0034", "duration_ms": 340, "http": {"method": "POST", "status": 200}}
+{"ts": "2026-11-14T00:05:31.331Z", "level": "error", "msg": "handled request 331", "session_id": "s-0035"}
+{"ts": "2026-11-14T00:05:32.332Z", "level": "debug", "msg": "handled request 332", "session_id": "s-0036"}
+{"ts": "2026-11-14T00:05:33.333Z", "level": "info", "msg": "handled request 333", "session_id": "s-0000", "duration_ms": 343}
+{"ts": "2026-11-14T00:05:34.334Z", "level": "warn", "msg": "handled request 334", "session_id": "s-0001"}
+{"ts": "2026-11-14T00:05:35.335Z", "level": "error", "msg": "handled request 335", "session_id": "s-0002"}
+{"ts": "2026-11-14T00:05:36.336Z", "level": "debug", "msg": "handled request 336", "session_id": "s-0003", "duration_ms": 346, "error": {"code": "E136", "retryable": true}}
+{"ts": "2026-11-14T00:05:37.337Z", "level": "info", "msg": "handled request 337", "session_id": "s-0004"}
+{"ts": "2026-11-14T00:05:38.338Z", "level": "warn", "msg": "handled request 338", "session_id": "s-0005"}
+{"ts": "2026-11-14T00:05:39.339Z", "level": "error", "msg": "handled request 339", "session_id": "s-0006", "duration_ms": 349}
+{"ts": "2026-11-14T00:05:40.340Z", "level": "debug", "msg": "handled request 340", "session_id": "s-0007"}
+{"ts": "2026-11-14T00:05:41.341Z", "level": "info", "msg": "handled request 341", "session_id": "s-0008", "http": {"method": "POST", "status": 201}}
+{"ts": "2026-11-14T00:05:42.342Z", "level": "warn", "msg": "handled request 342", "session_id": "s-0009", "duration_ms": 352}
+{"ts": "2026-11-14T00:05:43.343Z", "level": "error", "msg": "handled request 343", "session_id": "s-0010", "error": {"code": "E143", "retryable": false}}
+{"ts": "2026-11-14T00:05:44.344Z", "level": "debug", "msg": "handled request 344", "session_id": "s-0011"}
+{"ts": "2026-11-14T00:05:45.345Z", "level": "info", "msg": "handled request 345", "session_id": "s-0012", "duration_ms": 355}
+{"ts": "2026-11-14T00:05:46.346Z", "level": "warn", "msg": "handled request 346", "session_id": "s-0013"}
+{"ts": "2026-11-14T00:05:47.347Z", "level": "error", "msg": "handled request 347", "session_id": "s-0014"}
+{"ts": "2026-11-14T00:05:48.348Z", "level": "debug", "msg": "handled request 348", "session_id": "s-0015", "duration_ms": 358}
+{"ts": "2026-11-14T00:05:49.349Z", "level": "info", "msg": "handled request 349", "session_id": "s-0016"}
+{"ts": "2026-11-14T00:05:50.350Z", "level": "warn", "msg": "handled request 350", "session_id": "s-0017", "error": {"code": "E150", "retryable": true}}
+{"ts": "2026-11-14T00:05:51.351Z", "level": "error", "msg": "handled request 351", "session_id": "s-0018", "duration_ms": 361}
+{"ts": "2026-11-14T00:05:52.352Z", "level": "debug", "msg": "handled request 352", "session_id": "s-0019", "http": {"method": "GET", "status": 404}}
+{"ts": "2026-11-14T00:05:53.353Z", "level": "info", "msg": "handled request 353", "session_id": "s-0020"}
+{"ts": "2026-11-14T00:05:54.354Z", "level": "warn", "msg": "handled request 354", "session_id": "s-0021", "duration_ms": 364}
+{"ts": "2026-11-14T00:05:55.355Z", "level": "error", "msg": "handled request 355", "session_id": "s-0022"}
+{"ts": "2026-11-14T00:05:56.356Z", "level": "debug", "msg": "handled request 356", "session_id": "s-0023"}
+{"ts": "2026-11-14T00:05:57.357Z", "level": "info", "msg": "handled request 357", "session_id": "s-0024", "duration_ms": 367, "error": {"code": "E157", "retryable": false}}
+{"ts": "2026-11-14T00:05:58.358Z", "level": "warn", "msg": "handled request 358", "session_id": "s-0025"}
+{"ts": "2026-11-14T00:05:59.359Z", "level": "error", "msg": "handled request 359", "session_id": "s-0026"}
+{"ts": "2026-11-14T00:06:00.360Z", "level": "debug", "msg": "handled request 360", "session_id": "s-0027", "duration_ms": 370}
+{"ts": "2026-11-14T00:06:01.361Z", "level": "info", "msg": "handled request 361", "session_id": "s-0028"}
+{"ts": "2026-11-14T00:06:02.362Z", "level": "warn", "msg": "handled request 362", "session_id": "s-0029"}
+{"ts": "2026-11-14T00:06:03.363Z", "level": "error", "msg": "handled request 363", "session_id": "s-0030", "duration_ms": 373, "http": {"method": "POST", "status": 500}}
+{"ts": "2026-11-14T00:06:04.364Z", "level": "debug", "msg": "handled request 364", "session_id": "s-0031", "error": {"code": "E164", "retryable": true}}
+{"ts": "2026-11-14T00:06:05.365Z", "level": "info", "msg": "handled request 365", "session_id": "s-0032"}
+{"ts": "2026-11-14T00:06:06.366Z", "level": "warn", "msg": "handled request 366", "session_id": "s-0033", "duration_ms": 376}
+{"ts": "2026-11-14T00:06:07.367Z", "level": "error", "msg": "handled request 367", "session_id": "s-0034"}
+{"ts": "2026-11-14T00:06:08.368Z", "level": "debug", "msg": "handled request 368", "session_id": "s-0035"}
+{"ts": "2026-11-14T00:06:09.369Z", "level": "info", "msg": "handled request 369", "session_id": "s-0036", "duration_ms": 379}
+{"ts": "2026-11-14T00:06:10.370Z", "level": "warn", "msg": "handled request 370", "session_id": "s-0000"}
+{"ts": "2026-11-14T00:06:11.371Z", "level": "error", "msg": "handled request 371", "session_id": "s-0001", "error": {"code": "E171", "retryable": false}}
+{"ts": "2026-11-14T00:06:12.372Z", "level": "debug", "msg": "handled request 372", "session_id": "s-0002", "duration_ms": 382}
+{"ts": "2026-11-14T00:06:13.373Z", "level": "info", "msg": "handled request 373", "session_id": "s-0003"}
+{"ts": "2026-11-14T00:06:14.374Z", "level": "warn", "msg": "handled request 374", "session_id": "s-0004", "http": {"method": "GET", "status": 200}}
+{"ts": "2026-11-14T00:06:15.375Z", "level": "error", "msg": "handled request 375", "session_id": "s-0005", "duration_ms": 385}
+{"ts": "2026-11-14T00:06:16.376Z", "level": "debug", "msg": "handled request 376", "session_id": "s-0006"}
+{"ts": "2026-11-14T00:06:17.377Z", "level": "info", "msg": "handled request 377", "session_id": "s-0007"}
+{"ts": "2026-11-14T00:06:18.378Z", "level": "warn", "msg": "handled request 378", "session_id": "s-0008", "duration_ms": 388, "error": {"code": "E178", "retryable": true}}
+{"ts": "2026-11-14T00:06:19.379Z", "level": "error", "msg": "handled request 379", "session_id": "s-0009"}
+{"ts": "2026-11-14T00:06:20.380Z", "level": "debug", "msg": "handled request 380", "session_id": "s-0010"}
+{"ts": "2026-11-14T00:06:21.381Z", "level": "info", "msg": "handled request 381", "session_id": "s-0011", "duration_ms": 391}
+{"ts": "2026-11-14T00:06:22.382Z", "level": "warn", "msg": "handled request 382", "session_id": "s-0012"}
+{"ts": "2026-11-14T00:06:23.383Z", "level": "error", "msg": "handled request 383", "session_id": "s-0013"}
+{"ts": "2026-11-14T00:06:24.384Z", "level": "debug", "msg": "handled request 384", "session_id": "s-0014", "duration_ms": 394}
+{"ts": "2026-11-14T00:06:25.385Z", "level": "info", "msg": "handled request 385", "session_id": "s-0015", "error": {"code": "E185", "retryable": false}, "http": {"method": "GET", "status": 500}}
+{"ts": "2026-11-14T00:06:26.386Z", "level": "warn", "msg": "handled request 386", "session_id": "s-0016"}
+{"ts": "2026-11-14T00:06:27.387Z", "level": "error", "msg": "handled request 387", "session_id": "s-0017", "duration_ms": 397}
+{"ts": "2026-11-14T00:06:28.388Z", "level": "debug", "msg": "handled request 388", "session_id": "s-0018"}
+{"ts": "2026-11-14T00:06:29.389Z", "level": "info", "msg": "handled request 389", "session_id": "s-0019"}
+{"ts": "2026-11-14T00:06:30.390Z", "level": "warn", "msg": "handled request 390", "session_id": "s-0020", "duration_ms": 400}
+{"ts": "2026-11-14T00:06:31.391Z", "level": "error", "msg": "handled request 391", "session_id": "s-0021"}
+{"ts": "2026-11-14T00:06:32.392Z", "level": "debug", "msg": "handled request 392", "session_id": "s-0022", "error": {"code": "E192", "retryable": true}}
+{"ts": "2026-11-14T00:06:33.393Z", "level": "info", "msg": "handled request 393", "session_id": "s-0023", "duration_ms": 403}
+{"ts": "2026-11-14T00:06:34.394Z", "level": "warn", "msg": "handled request 394", "session_id": "s-0024"}
+{"ts": "2026-11-14T00:06:35.395Z", "level": "error", "msg": "handled request 395", "session_id": "s-0025"}
+{"ts": "2026-11-14T00:06:36.396Z", "level": "debug", "msg": "handled request 396", "session_id": "s-0026", "duration_ms": 406, "http": {"method": "POST", "status": 404}}
+{"ts": "2026-11-14T00:06:37.397Z", "level": "info", "msg": "handled request 397", "session_id": "s-0027"}
+{"ts": "2026-11-14T00:06:38.398Z", "level": "warn", "msg": "handled request 398", "session_id": "s-0028"}
+{"ts": "2026-11-14T00:06:39.399Z", "level": "error", "msg": "handled request 399", "session_id": "s-0029", "duration_ms": 409, "error": {"code": "E199", "retryable": false}}
+{"ts": "2026-11-14T00:06:40.400Z", "level": "debug", "msg": "handled request 400", "session_id": "s-0030"}
