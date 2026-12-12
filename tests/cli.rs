@@ -68,14 +68,17 @@ fn exit_zero_on_a_recognized_file() {
     assert!(out.stdout.contains("Agent Reader Guide"));
 }
 
-/// An unrecognized format is exit 1 — "I could not do the job", distinct from
-/// "I crashed", which is a different code so a script can tell them apart.
+/// Binary content is exit 1 — "I could not do the job" — distinct from "I
+/// crashed", which is exit 2 so a script can tell the two apart.
+///
+/// Plain prose is *not* an error any more: the generic text summarizer claims
+/// any text file, so the only content left unsummarizable is binary.
 #[test]
-fn exit_one_on_an_unrecognized_format() {
+fn exit_one_on_binary_content() {
     let dir = std::env::temp_dir().join(format!("agr-cli-{}-unrec", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("prose.weird");
-    std::fs::write(&file, "just some prose\nwith no structure\n").unwrap();
+    let file = dir.join("blob.weird");
+    std::fs::write(&file, [0u8, 1, 2, 3, b'b', b'i', b'n', 0xff, 0xfe, 0x00]).unwrap();
 
     let out = run(&[&file.to_string_lossy()]);
     assert_eq!(
@@ -84,9 +87,32 @@ fn exit_one_on_an_unrecognized_format() {
         out.stdout, out.stderr
     );
     assert!(
-        out.stderr.contains("unrecognized format"),
+        out.stderr.contains("binary"),
         "stderr should say why: {}",
         out.stderr
+    );
+}
+
+/// Plain text with no markup is summarized by the generic fallback rather than
+/// rejected, and the summary admits its own low confidence.
+#[test]
+fn plain_prose_falls_back_to_the_text_summarizer() {
+    let dir = std::env::temp_dir().join(format!("agr-cli-{}-prose", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("prose.weird");
+    std::fs::write(&file, "just some prose\n\nwith no structure at all\n").unwrap();
+
+    let out = run(&[&file.to_string_lossy()]);
+    assert_eq!(out.status, 0, "stderr: {}", out.stderr);
+    assert!(
+        out.stdout.contains("(text)"),
+        "prose should be claimed by the generic text summarizer: {}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains("low_confidence=true"),
+        "a guessed segmentation must say it is a guess: {}",
+        out.stdout
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

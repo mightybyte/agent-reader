@@ -143,6 +143,25 @@ Byte offsets are taken from the original file bytes, never from a normalized
 copy, so `file[bytes[0]:bytes[1]]` always yields exactly the bytes the item
 describes — even for files with CRLF endings, ANSI escapes, or invalid UTF-8.
 
+### Spans absorb the whitespace that follows them
+
+An item's span runs to the start of the next non-blank line: it includes any
+trailing spaces on its own last line, that line's terminator, and the blank
+lines after it. The effect is that no two adjacent items are separated by
+whitespace that belongs to neither of them, so a consumer can walk the spans in
+order without reconstructing the text between them.
+
+The cost is about one byte per item (worst case a handful of blank lines), which
+a reader drops by trimming. `lines` deliberately stays tight: it describes the
+item's *content*, not the trailing whitespace, so `"lines": [2, 3]` means the
+declaration is on lines 2–3 even though `bytes` may reach into line 4.
+
+The extension stops at the start of the next non-blank line rather than the next
+non-whitespace byte. A line's leading indentation belongs to that line, so
+absorbing it would put one item's end inside the next item's — a partial span
+overlap. Stopping at a line start makes adjacent items *touch*, and touching
+spans do not overlap.
+
 ## Usage
 
 ```
@@ -193,9 +212,11 @@ $ agr -x line:15142 huge.log
 [2026-10-19 16:55:23][app][Error][host][PID 68610] "writer daemon died: ..."
 ```
 
-The extracted text is byte-identical to the source: verified against `sed -n`
-on files containing non-ASCII text, where a character-index implementation
-would drift.
+The extracted text is byte-identical to the source, verified against `sed -n`
+on files containing non-ASCII text where a character-index implementation would
+drift. Because a span absorbs the blank lines that follow its content, an
+extraction may carry one trailing newline more than `sed -n` prints; trim it if
+you want the tight form.
 
 Outputs:
 

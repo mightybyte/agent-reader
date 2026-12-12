@@ -327,6 +327,75 @@ impl Source {
         Span::new(self.line_start(a.max(1)), self.line_end(b))
     }
 
+    /// Extend `span` forward over the separator whitespace that follows it: any
+    /// trailing spaces on its own last line, that line's terminator, and every
+    /// blank line after it.
+    ///
+    /// ## Why
+    ///
+    /// Item spans delimit *meaningful* bytes: the line of a heading, the lines
+    /// of a declaration. The newline and blank lines that separate one item from
+    /// the next therefore belong to no item, so a reader walking spans in order
+    /// sees gaps of pure whitespace between them. Absorbing that whitespace makes
+    /// the items contiguous up to the next piece of real content, so a consumer
+    /// can iterate spans without computing what sits between them.
+    ///
+    /// ## The bound
+    ///
+    /// The extension stops at the **start of the first non-blank line**. That
+    /// bound is load-bearing, and it is the reason the rule is not simply "the
+    /// first non-whitespace byte":
+    ///
+    /// * A Markdown heading stops at the prose beneath it rather than running to
+    ///   the next heading, so `-x` on a heading still returns the heading.
+    /// * A line's *leading indentation* is whitespace but belongs to that line.
+    ///   Absorbing it would put an item's end inside the next item, which is a
+    ///   partial span overlap -- exactly what [`crate::Summary`] forbids. Two
+    ///   adjacent indented job lines are the case that caught this: the first
+    ///   job's span ran two bytes into the second's indentation.
+    ///
+    /// Stopping at a line start means adjacent items *touch* (`A.end ==
+    /// B.start`); touching spans do not overlap. The cost is the blank lines
+    /// between items -- a handful of bytes, which a consumer ignores by trimming.
+    pub fn extend_span_over_trailing_whitespace(&self, span: Span) -> Span {
+        let bytes = &self.raw;
+        let mut end = span.end;
+
+        // Trailing spaces/tabs on the item's own last line.
+        while end < bytes.len() && matches!(bytes[end], b' ' | b'\t') {
+            end += 1;
+        }
+        // That line's terminator. Reaching end of file, or a byte that is not a
+        // terminator, means there is nothing more to absorb.
+        if end < bytes.len() && bytes[end] == b'\r' {
+            end += 1;
+        }
+        if end >= bytes.len() || bytes[end] != b'\n' {
+            return Span::new(span.start, end);
+        }
+        end += 1;
+
+        // Whole blank lines, stopping at the start of the first non-blank line.
+        loop {
+            let mut probe = end;
+            while probe < bytes.len() && matches!(bytes[probe], b' ' | b'\t' | b'\r') {
+                probe += 1;
+            }
+            if probe >= bytes.len() {
+                // Trailing whitespace at end of file: absorb all of it.
+                end = bytes.len();
+                break;
+            }
+            if bytes[probe] != b'\n' {
+                break;
+            }
+            // A blank line: absorb it, terminator included.
+            end = probe + 1;
+        }
+
+        Span::new(span.start, end)
+    }
+
     /// The raw file bytes a span covers.
     ///
     /// This is what a span *means*: `bytes[span.start..span.end]` is exactly the
@@ -348,7 +417,11 @@ impl Source {
         if self.map.is_identity() {
             let start = span.start.min(self.text.len());
             let end = span.end.min(self.text.len());
-            return if start >= end { "" } else { &self.text[start..end] };
+            return if start >= end {
+                ""
+            } else {
+                &self.text[start..end]
+            };
         }
         let ts = self.map.to_text(span.start.min(self.raw.len()));
         let te = self.map.to_text(span.end.min(self.raw.len()));
@@ -385,6 +458,81 @@ impl Source {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ---- span extension over separator whitespace ----
+
+    #[test]
+    fn extends_over_newline_and_blank_lines() {
+        let s = Source::from_text("abc\n\n\ndef\n");
+        // `abc` spans 0..3; the two blank lines and the newline are absorbed,
+        // stopping at the start of `def`.
+        let span = s.extend_span_over_trailing_whitespace(Span::new(0, 3));
+        assert_eq!(span, Span::new(0, 6));
+        assert_eq!(s.slice(span), "abc\n\n\n");
+    }
+
+    #[test]
+    fn does_not_extend_past_a_non_blank_line() {
+        let s = Source::from_text("abc\ndef\n");
+        let span = s.extend_span_over_trailing_whitespace(Span::new(0, 3));
+        assert_eq!(span, Span::new(0, 4), "only the terminator is absorbed");
+    }
+
+    #[test]
+    fn does_not_absorb_the_next_lines_indentation() {
+        // The failure that produced a partial overlap: absorbing the two spaces
+        // of `  second` would run the first item into the second.
+        let s = Source::from_text("first\n  second\n");
+        let span = s.extend_span_over_trailing_whitespace(Span::new(0, 5));
+        assert_eq!(span, Span::new(0, 6), "stop at the start of line 2");
+        assert!(!s.slice(span).contains("  second"));
+    }
+
+    #[test]
+    fn absorbs_trailing_spaces_on_the_last_line() {
+        let s = Source::from_text("abc   \ndef\n");
+        let span = s.extend_span_over_trailing_whitespace(Span::new(0, 3));
+        assert_eq!(span, Span::new(0, 7));
+    }
+
+    #[test]
+    fn absorbs_to_end_of_file() {
+        let s = Source::from_text("abc\n\n\n");
+        let span = s.extend_span_over_trailing_whitespace(Span::new(0, 3));
+        assert_eq!(span, Span::new(0, 6));
+    }
+
+    #[test]
+    fn handles_crlf() {
+        let s = Source::from_text("abc\r\n\r\ndef\r\n");
+        let span = s.extend_span_over_trailing_whitespace(Span::new(0, 3));
+        // Absorbs `\r\n`, then the blank line's `\r\n` (bytes 5..7), and
+        // stops at `def`.
+        assert_eq!(span, Span::new(0, 7));
+        assert_eq!(s.slice(span), "abc\r\n\r\n");
+    }
+
+    #[test]
+    fn adjacent_items_touch_without_overlapping() {
+        // Items begin at line starts, so the case that matters is two items on
+        // consecutive lines with no blank line between them.
+        let s = Source::from_text("aaa\nbbb\n");
+        let first = s.extend_span_over_trailing_whitespace(Span::new(0, 3));
+        let second = s.extend_span_over_trailing_whitespace(Span::new(4, 7));
+        assert_eq!(first.end, second.start, "touching, not overlapping");
+    }
+
+    #[test]
+    fn next_lines_indentation_is_left_to_the_next_item() {
+        // An item's span starts at its line start, indentation included, so the
+        // extension must not steal it: doing so was the partial-overlap bug.
+        let s = Source::from_text("first\n  second\n");
+        let first = s.extend_span_over_trailing_whitespace(Span::new(0, 5));
+        let second = s.extend_span_over_trailing_whitespace(Span::new(6, 14));
+        assert_eq!(first.end, 6);
+        assert_eq!(second.start, 6);
+        assert_eq!(s.slice(second), "  second\n");
+    }
 
     #[test]
     fn line_index_and_offsets() {

@@ -1235,7 +1235,9 @@ test result: FAILED. 11 passed; 1 failed; 0 ignored
         let source = Source::from_text(src);
         let s = CiLog.summarize(&source, &SummaryOptions::default());
         let e = &s.items[0];
-        assert_eq!(source.slice(e.span), "src/A.hs:3:1: error: bad");
+        // The trailing newline is absorbed so the next item starts flush; the
+        // diagnostic line itself is unchanged.
+        assert_eq!(source.slice(e.span).trim_end(), "src/A.hs:3:1: error: bad");
     }
 
     #[test]

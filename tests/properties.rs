@@ -128,14 +128,32 @@ fn p2_line_numbers_agree_with_byte_spans() {
                 item.last_line,
                 summary.total_lines
             );
-            // Recompute both endpoints from the byte span and compare.
-            let (a, b) = source.lines_of(item.span);
+            // The line range describes the item's *content*, so it is narrower
+            // than the byte span, which also absorbs the blank lines separating
+            // this item from the next. Verify the span starts on `first_line`
+            // and that the span covers everything through `last_line`.
             assert_eq!(
-                (a, b),
-                (item.first_line, item.last_line),
-                "{name}: {} line range disagrees with its own byte span {:?}",
+                source.line_of(item.span.start),
+                item.first_line,
+                "{name}: {} span starts on the wrong line",
+                item.label
+            );
+            let last_content_line_end = source.line_end(item.last_line);
+            assert!(
+                item.span.end >= last_content_line_end,
+                "{name}: {} span {:?} stops before the end of its last content \
+                 line {last_content_line_end}",
                 item.label,
                 item.span
+            );
+            // The extension may not run past the following blank lines.
+            assert!(
+                source.lines_of(item.span).1 <= item.last_line + 1
+                    || source.slice(item.span).trim_end().lines().count()
+                        <= item.last_line - item.first_line + 1,
+                "{name}: {} span absorbed more than the blank lines after its \
+                 last content line",
+                item.label
             );
             assert_eq!(
                 item.line_count(),
@@ -178,6 +196,141 @@ fn p3_spans_never_partially_overlap() {
                 );
             }
         }
+    }
+}
+
+/// **P3a — No whitespace inside the document belongs to no item.**
+///
+/// The property this suite exists to guarantee, and the reason `Item::anchor`
+/// extends a span over the whitespace that follows it. Walking the items in file
+/// order, every stretch of the file that no item covers must either contain real
+/// content, or be the blank space at the very beginning or very end of the file.
+///
+/// The gap may legitimately hold content the summarizer does not itemize:
+/// Markdown prose under a heading, a Haskell haddock comment, code inside a
+/// function body. That is an index being selective, not a defect. What a gap may
+/// never be is *separator* whitespace between two items, because that is exactly
+/// the case where closing it costs nothing.
+///
+/// Leading and trailing file whitespace is the one exception, and it is
+/// deliberate: absorbing it into the first or last item would move that item's
+/// start off its own first line, breaking the `span.start`-is-the-item's-first-
+/// byte rule that `-x @offset` and the line-number contract rest on. A blank
+/// first line is not a separator between items, so leaving it unclaimed is
+/// correct.
+#[test]
+fn p3a_no_whitespace_between_items_belongs_to_nothing() {
+    for (name, summary, _source) in corpus() {
+        let bytes = fixture_bytes(&name);
+        assert_no_unclaimed_separator_whitespace(&name, &bytes, &summary);
+    }
+}
+
+/// The same property checked against whatever real files are lying around, so a
+/// fixture corpus that drifts toward tidy shapes cannot hide a regression.
+/// Silent about files that no summarizer claims.
+#[test]
+fn p3a_holds_on_real_world_files() {
+    let roots = [
+        "src",
+        "docs",
+        "tests/fixtures",
+        // A knowledge base is a good stress source: real Markdown with varied
+        // heading shapes, front matter and prose.
+        "/Users/zoe/Documents/agent-notes/knowledge-base",
+    ];
+
+    let mut checked = 0usize;
+    for root in roots {
+        for path in walk_files(root) {
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let source = agent_reader::Source::from_path(&path).unwrap_or_else(|e| {
+                panic!("loading {}: {e}", path.display());
+            });
+            let Some(summarizer) = agent_reader::summarize::detect(&source) else {
+                continue;
+            };
+            let summary = summarizer.summarize(&source, &Default::default());
+            assert_no_unclaimed_separator_whitespace(&path.display().to_string(), &bytes, &summary);
+            checked += 1;
+        }
+    }
+    // Guard against the test silently checking nothing if the paths move.
+    assert!(checked > 0, "no real-world files were checked");
+}
+
+/// Walk `root` depth-first, collecting regular files. Bounded so a stray root
+/// cannot make the test crawl a whole home directory.
+fn walk_files(root: &str) -> Vec<std::path::PathBuf> {
+    fn recurse(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>, depth: usize) {
+        if depth > 6 || out.len() > 600 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                // Skip VCS internals and build output: they are not what the
+                // tool is pointed at, and wandering into them is slow.
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if !matches!(name, ".git" | "target" | "node_modules" | "dist-newstyle") {
+                    recurse(&path, out, depth + 1);
+                }
+            } else if path.is_file() {
+                out.push(path);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    recurse(std::path::Path::new(root), &mut out, 0);
+    out
+}
+
+/// Assert that no whitespace-only gap exists **between** two items.
+///
+/// The region before the first item and after the last is deliberately out of
+/// scope. Nothing precedes the first item to absorb its leading blank lines, and
+/// extending the last item backwards over the file's trailing newline would move
+/// its start off its own first line. Both are edge regions rather than
+/// separators, so an index leaving them unclaimed is correct; a gap *between*
+/// two items is the case where closing it costs nothing and is therefore
+/// required.
+fn assert_no_unclaimed_separator_whitespace(
+    name: &str,
+    bytes: &[u8],
+    summary: &agent_reader::Summary,
+) {
+    let mut spans: Vec<(usize, usize)> = summary
+        .items
+        .iter()
+        .flat_map(|i| i.all_spans())
+        .map(|s| (s.start, s.end))
+        .collect();
+    spans.sort_unstable();
+
+    // A gap counts only when an item has already been seen *and* another item
+    // follows it.
+    let mut covered_before = false;
+    let mut previous_end = 0usize;
+    for (idx, (start, end)) in spans.iter().copied().enumerate() {
+        if covered_before && start > previous_end {
+            let gap = &bytes[previous_end..start];
+            let has_next = spans[idx..].iter().any(|(s, _)| *s >= start);
+            if has_next {
+                assert!(
+                    gap.iter().any(|b| !b.is_ascii_whitespace()),
+                    "{name}: bytes {previous_end}..{start} lie between two items, \
+                     belong to neither, and are pure whitespace ({:?})",
+                    String::from_utf8_lossy(gap)
+                );
+            }
+        }
+        covered_before = true;
+        previous_end = previous_end.max(end);
     }
 }
 

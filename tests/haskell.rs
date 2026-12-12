@@ -39,9 +39,12 @@ fn basic_exercises_every_declaration_kind() {
             ("pragma".into(), "LANGUAGE: OverloadedStrings".into()),
             ("pragma".into(), "LANGUAGE: LambdaCase".into()),
             ("module".into(), "Demo.Basic".into()),
-            ("import".into(), "Data.List".into()),
-            ("import".into(), "Data.Map.Strict".into()),
-            ("import".into(), "Control.Monad".into()),
+            // Since PR #1 the import block is one item naming every module it
+            // imports, rather than one item per import.
+            (
+                "import".into(),
+                "Data.List, Data.Map.Strict, Control.Monad".into(),
+            ),
             ("data".into(), "Shape".into()),
             ("newtype".into(), "Radius".into()),
             ("type".into(), "Name".into()),
@@ -90,15 +93,45 @@ fn basic_line_ranges() {
 }
 
 /// Import forms: plain, `qualified ... as`, and explicit package names.
+///
+/// The import block collapses to a single item whose label lists every module,
+/// so the module names are still readable and `-x` returns the whole block.
 #[test]
 fn import_forms_are_named_by_module() {
-    let (summary, _) = summarize_default("haskell/Basic.hs");
-    assert_eq!(
-        labels_of(&summary, "import"),
-        vec!["Data.List", "Data.Map.Strict", "Control.Monad"],
-        "a `qualified ... as` import is named by the module, \
-         and `import \"base\" Control.Monad` skips the package string"
+    let (summary, source) = summarize_default("haskell/Basic.hs");
+    let imports = summary
+        .items
+        .iter()
+        .filter(|i| i.kind.as_str() == "import")
+        .collect::<Vec<_>>();
+    assert_eq!(imports.len(), 1, "the import block is one item");
+
+    let label = &imports[0].label;
+    for module in ["Data.List", "Data.Map.Strict", "Control.Monad"] {
+        assert!(
+            label.contains(module),
+            "the block label must name {module}, got {label:?}"
+        );
+    }
+    // A `qualified ... as` import is named by the module, never the alias, and
+    // an explicit package string is not part of the name.
+    assert!(
+        !label.contains(" as Map"),
+        "the alias must not appear: {label:?}"
     );
+    assert!(
+        !label.contains("base"),
+        "the package string must not appear: {label:?}"
+    );
+
+    // The span covers every import line, comments between them included.
+    let text = source.slice(imports[0].span);
+    for module in ["Data.List", "Data.Map.Strict", "Control.Monad"] {
+        assert!(
+            text.contains(module),
+            "the import span must cover {module}: {text:?}"
+        );
+    }
 }
 
 /// Constructors are extracted, and field types and deriving classes are not
@@ -300,11 +333,18 @@ fn invalid_utf8_spans_index_raw_bytes() {
     let raw = fixture_bytes("haskell/invalid-utf8.hs");
     assert_eq!(
         &raw[bar.span.start..bar.span.end],
-        b"bar :: Int\nbar = 1",
-        "the span must address the raw file bytes, not the lossy decode"
+        b"bar :: Int\nbar = 1\n",
+        "the span must address the raw file bytes, not the lossy decode \
+         (the trailing newline is the whitespace `anchor` absorbs)"
     );
-    // The lossy decode is longer than the file, so a text-offset
-    // implementation would be off by the replaced bytes' expansion.
+    // The load-bearing half of this test: the *start* offset is the raw offset
+    // of `bar`. The two bad bytes earlier in the file each become a 3-byte
+    // U+FFFD in the decoded text, so a text-offset implementation would start
+    // this item 4 bytes late.
+    assert_eq!(
+        bar.span.start, 36,
+        "start must be the raw byte offset, not the decoded-text offset (40)"
+    );
     assert_eq!(source.byte_len(), raw.len());
 }
 

@@ -102,9 +102,11 @@ fn setext_heading_span_covers_the_underline() {
         "a setext heading spans its text line and its underline"
     );
     assert_eq!(title.extras.get("setext").map(String::as_str), Some("true"));
+    // The span also absorbs the newline and blank line after the underline, so
+    // the next item starts flush against it.
     assert_eq!(
         source.slice(title.span),
-        "Agent Reader Guide\n=================="
+        "Agent Reader Guide\n==================\n\n"
     );
 }
 
@@ -154,10 +156,15 @@ fn unicode_headings_keep_their_bytes() {
     let raw = fixture_bytes("markdown/unicode.md");
     assert_eq!(
         &raw[heading.span.start..heading.span.end],
-        "# Unicode \u{2192} Test".as_bytes(),
+        "# Unicode \u{2192} Test\n\n".as_bytes(),
         "the arrow is three bytes; the span must be byte-exact"
     );
-    assert_eq!(source.slice(heading.span), "# Unicode \u{2192} Test");
+    // The arrow encodes to 3 bytes, so a char-index implementation would place
+    // the span 2 bytes short of the real text.
+    assert_eq!(
+        source.slice(heading.span).trim_end(),
+        "# Unicode \u{2192} Test"
+    );
 }
 
 /// Every heading span begins with the heading's own marker, which is the cheap

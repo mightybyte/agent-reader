@@ -80,10 +80,7 @@ impl SummaryOptions {
                     // preserve. Without it the path is broken precisely where
                     // it is most useful, and the `gha-job` shape loses the
                     // answer while the `gha` shape keeps it.
-                    ItemKind::Error
-                        | ItemKind::Warning
-                        | ItemKind::Failure
-                        | ItemKind::Step
+                    ItemKind::Error | ItemKind::Warning | ItemKind::Failure | ItemKind::Step
                 ) || i.extras.contains_key("step")
             });
         }
@@ -144,7 +141,8 @@ pub fn detect(source: &Source) -> Option<Box<dyn Summarize>> {
     }
     // Everything else — including `.log`/`.txt`, where the extension says
     // "some kind of log" but not which — is decided by content.
-    detect_by_content(source).or_else(|| source.path().and_then(detect_by_path))
+    detect_by_content(source)
+        .or_else(|| source.path().and_then(detect_by_path))
         .or_else(|| {
             // The floor: any plausible text file gets a summary rather than an
             // error. An unrecognised format is a statement about our rules, not
@@ -376,12 +374,51 @@ fn looks_like_statement(line: &str) -> bool {
     }
     // Declaration keywords at the start of the (trimmed) line, past any comment
     // marker, so `# import x` in a code sample still counts as a statement.
-    let body = t.trim_start_matches(|c: char| c == '#' || c == '/' || c == '*' || c == '-' || c.is_whitespace());
+    let body = t.trim_start_matches(|c: char| {
+        c == '#' || c == '/' || c == '*' || c == '-' || c.is_whitespace()
+    });
     const KEYWORDS: &[&str] = &[
-        "def", "class", "fn", "func", "impl", "struct", "enum", "import", "from", "use", "mod",
-        "let", "var", "const", "public", "private", "protected", "static", "return", "if", "for",
-        "while", "switch", "case", "print", "export", "require", "local", "type", "match", "await",
-        "async", "else", "elif", "try", "catch", "throw", "raise", "yield", "with", "lambda",
+        "def",
+        "class",
+        "fn",
+        "func",
+        "impl",
+        "struct",
+        "enum",
+        "import",
+        "from",
+        "use",
+        "mod",
+        "let",
+        "var",
+        "const",
+        "public",
+        "private",
+        "protected",
+        "static",
+        "return",
+        "if",
+        "for",
+        "while",
+        "switch",
+        "case",
+        "print",
+        "export",
+        "require",
+        "local",
+        "type",
+        "match",
+        "await",
+        "async",
+        "else",
+        "elif",
+        "try",
+        "catch",
+        "throw",
+        "raise",
+        "yield",
+        "with",
+        "lambda",
     ];
     for kw in KEYWORDS {
         if let Some(rest) = body.strip_prefix(kw) {
@@ -397,8 +434,8 @@ fn looks_like_statement(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lang::haskell::Haskell;
     use crate::lang::gha::GithubActions;
+    use crate::lang::haskell::Haskell;
     use crate::Source;
 
     fn hs(src: &str) -> (Summary, Source) {
@@ -408,6 +445,30 @@ mod tests {
     }
 
     const FOUR: &str = "module M where\n\nalpha :: Int\nalpha = 1\n\nbeta :: Int\nbeta = 2\n\ngamma :: Int\ngamma = 3\n\ndelta :: Int\ndelta = 4\n";
+
+    #[test]
+    fn content_sniffing_tolerates_a_multibyte_char_at_the_budget() {
+        // Regression: `detect_by_content` sliced the text at byte 8192, which
+        // panics when that offset is inside a multi-byte character. Invalid
+        // UTF-8 makes that common -- each bad byte decodes to a 3-byte U+FFFD --
+        // so `agr some.pdf` crashed instead of reporting an unrecognized format.
+        let mut bytes = vec![b'x'; SNIFF_PROBE];
+        bytes.extend_from_slice(&[0xff, 0xff, 0xff]);
+        bytes.extend_from_slice(b"tail\n");
+
+        let path = std::env::temp_dir().join(format!("agr-sniff-{}.bin", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let source = Source::from_path(&path).unwrap();
+
+        // The assertion is that this returns at all.
+        let _ = detect_by_content(&source);
+        let _ = detect(&source);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// An offset that puts a multi-byte char across the sniff budget.
+    const SNIFF_PROBE: usize = 8191;
 
     #[test]
     fn limit_truncates_for_display() {
