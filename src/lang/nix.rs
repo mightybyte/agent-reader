@@ -307,6 +307,11 @@ impl Ctx<'_> {
     /// value.
     ///
     /// A bare attrset value is left whole; see the module documentation for why.
+    /// `prefix` is the dotted path of the attribute whose value this is. It is
+    /// *not* applied to what the value produces: a `let` or a function inside a
+    /// value makes the attributes that follow a new namespace, not a deeper path
+    /// in this one. Only [`Ctx::parse_entries`] — a literal set written inline —
+    /// continues the path.
     fn descend(&self, start: usize, end: usize, depth: u16, out: &mut Vec<Decl>) {
         if self.bare_attrset_range(start, end).is_some() {
             return;
@@ -330,6 +335,12 @@ impl Ctx<'_> {
                     // `{ self, … }:` is an argument set, so what it produces is
                     // still to come.
                     if !followed_by_colon(mb, close + 1, end) {
+                        // No prefix: a set reached through a function or a
+                        // `let` is a *produced value*, not a deeper path in the
+                        // file. Prefixing gave `outputs.packages.default` where
+                        // the flake spells it `packages.default`, and the
+                        // NixOS spelling of an option is `environment.…`, never
+                        // `config.environment.…`.
                         self.parse_entries(i, close, depth, None, true, out);
                     }
                     i = close + 1;
@@ -390,12 +401,41 @@ impl Ctx<'_> {
                 i += 1;
                 continue;
             }
+            // `let … in` is the last place `inherit` may appear, and it is
+            // common: `inherit (lib) mkIf mkOption types;` at the top of a
+            // module's `let` block. Treating it as a malformed binding ended the
+            // whole file's item list at the first one.
+            if word_at(mb, i) == b"inherit" {
+                let Some(semi) = find_semi(mb, i, limit) else {
+                    return limit;
+                };
+                let span = Span::new(line_start(mb, i), end_of_line(mb, semi + 1, mb.len()));
+                let label = self.inherit_label(i + 7, semi);
+                out.push(Decl::new(ItemKind::Inherit, label, span, depth));
+                i = semi + 1;
+                continue;
+            }
             let Some((label, after_name, segments)) = self.attr_path(i, limit) else {
-                return limit;
+                // Not a binding at all. Skip to the next `;` rather than
+                // abandoning the rest of the block: one unparseable line must
+                // not cost the reader every binding after it.
+                match find_semi(mb, i, limit) {
+                    Some(semi) => {
+                        i = semi + 1;
+                        continue;
+                    }
+                    None => return limit,
+                }
             };
             let eq = skip_ws(mb, after_name, limit);
             if mb.get(eq) != Some(&b'=') {
-                return limit;
+                match find_semi(mb, i, limit) {
+                    Some(semi) => {
+                        i = semi + 1;
+                        continue;
+                    }
+                    None => return limit,
+                }
             }
             let value_start = eq + 1;
             let semi = self.value_end(value_start, limit);
@@ -479,14 +519,15 @@ impl Ctx<'_> {
                             prev.label = truncate(&joined, 120);
                             prev.span.end = prev.span.end.max(le);
                         }
-                        // The span starts at the `import` keyword rather than at
-                        // the line's first byte: `x = import ./c.nix;` already
-                        // has an item covering that line, and two items with the
-                        // same span say less than one nested inside the other.
+                        // The span starts at the line's first byte when only
+                        // indentation precedes the keyword, and at the keyword
+                        // otherwise: `x = import ./c.nix;` already has an item
+                        // covering the beginning of that line, and two items
+                        // sharing a span say less than one nested in the other.
                         _ => out.push(Decl::new(
                             ItemKind::Import,
                             label,
-                            Span::new(i, le),
+                            Span::new(line_start(mb, i), le),
                             0,
                         )),
                     }
