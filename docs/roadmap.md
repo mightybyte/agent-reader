@@ -515,7 +515,15 @@ same line?
 
 A third of methods are not region starts for the fallback. Span invariants hold
 on all 3,913 files (`cargo run --example invariants`): zero Rust violations.
-Coverage: `lang/rust.rs` 94.9%, `scan.rs` 91.4%, total 92.9%.
+Coverage: `lang/rust.rs` 93.3%, `scan.rs` 91.6%, total 92.8%.
+
+Fuzzing (436 hostile and byte-mutated `.rs` inputs) found one real defect rather
+than fuzz-only noise: the mask is built from the *decoded* text, which is longer
+than the file when the file is not valid UTF-8, so every offset after the first
+bad byte drifted. Spans can now be clamped, widened to cover their last line,
+and reconciled so no two items straddle each other. 906 invariant findings
+before, zero after — which is the state a summarizer pointed at files mid-edit
+should be in.
 
 ### Phase 8 — Nix
 

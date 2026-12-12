@@ -543,9 +543,14 @@ Beyond unit tests, the summarizers were run against real corpora:
   defects with empty labels — verified identical on unmodified `main`).
 - **3,913 Rust files** from `~/.cargo/registry`, plus `src`, `tests` and two
   real repositories: **zero** span-invariant violations.
-- Mutated and truncated real `.rs` files plus the crate's hostile-input battery
-  (unterminated raw strings, unmatched braces, lone `'`, 100 kB single lines,
-  invalid UTF-8): no panics, every span in range.
+- **436 hostile and byte-mutated `.rs` inputs**: no panics, no non-zero exits,
+  and **zero** span-invariant violations. Getting there found a real bug rather
+  than fuzz-only noise: the mask is built from the *decoded* text, which is longer
+  than the file whenever the file is not valid UTF-8, so every offset after the
+  first bad byte drifted and a span could exceed the file or stop short of the
+  line it reported. Spans are now clamped to the byte length, widened to cover
+  the last line they claim, dropped when they would straddle a sibling, and the
+  whitespace gap a drop leaves behind is closed. Before: 906 findings.
 
 Extraction was verified byte-identical to `sed -n 'A,Bp'` on unicode files, and
 constructor extraction was verified independently: across 5305 real `data`/
