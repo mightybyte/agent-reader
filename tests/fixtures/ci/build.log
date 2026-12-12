@@ -1,0 +1,22 @@
+cabal: Entering directory '/work'
+Building executable agent-reader
+[1 of 3] Compiling Parser           ( src/Parser.hs, dist/build/Parser.o )
+src/Parser.hs:42:8: error: [GHC-88464]
+    Variable not in scope: parseOne
+    |
+ 42 | mkParser = parseOne
+    |           ^^^^^^^^
+src/Parser.hs:99:1: warning: [-Wunused-top-binds]
+    Defined but not used: ‘helper’
+
+tests/ServerSpec.hs:12:3: error:
+    • Couldn't match expected type ‘Int’ with actual type ‘String’
+    • In the expression: "hello"
+Traceback (most recent call last):
+  File "scripts/run.py", line 14, in <module>
+    main()
+KeyError: 'MISSING_KEY'
+/usr/local/bin/run: line 3: nosuchtool: command not found
+FAILED tests/test_api.py::test_status - AssertionError: 500 != 200
+test result: FAILED. 12 passed; 3 failed; 0 ignored
+3 tests failed

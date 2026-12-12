@@ -1,0 +1,11 @@
+2026-12-09T19:40:10.3158420Z Current runner version: '2.321.0'
+2026-12-09T19:40:10.3178590Z shell: /bin/bash -e {0}
+2026-12-09T19:41:00.0000000Z ##[group]Run make check-agents
+2026-12-09T19:41:01.0000000Z known drift: coder-agent
+2026-12-09T19:41:02.0000000Z DRIFT: frontend/e2e/fixtures/seal.css is not a copy of frontend/src/styles/seal.css
+2026-12-09T19:41:02.1000000Z make: *** [Makefile:35: check-agents] Error 1
+2026-12-09T19:41:02.2000000Z ##[endgroup]
+2026-12-09T19:41:02.6722590Z ##[error]Process completed with exit code 2.
+2026-12-09T19:41:03.0000000Z ##[group]Run actions/upload-artifact@v4
+2026-12-09T19:41:04.0000000Z done
+2026-12-09T19:41:04.1000000Z ##[endgroup]
