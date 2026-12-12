@@ -132,25 +132,6 @@ fn begins_declaration(text: &str) -> bool {
     })
 }
 
-/// Whether an indented block has to contain deeper structure to become its own
-/// nested region.
-///
-/// This is the discriminator that separates a sub-*section* from a sub-*body*,
-/// and it is the whole reason nesting is usable rather than ruinous:
-///
-/// * `class Foo:` / `    def a(self):` / `        pass` — the indented block
-///   contains a line deeper still, so it is a container: a section with its own
-///   subsections. It becomes a nested region.
-/// * `def f():` / `    a = 1` / `    b = 2` — the indented block is a leaf, with
-///   nothing deeper inside it. It is the function's *body*, and emitting items
-///   for each statement would be exactly the over-segmentation that makes a
-///   fallback summary cost more than the file it summarizes.
-///
-/// Without this rule, every function body in every Python file decomposes into
-/// one item per statement. With it, structure appears exactly where a reader
-/// would navigate to it and nowhere else.
-const NESTED_NEEDS_CHILDREN: bool = true;
-
 /// How deep nesting may go before the indent stack stops distinguishing levels.
 /// Without a cap, a file with one line indented 40 columns deeper than its
 /// neighbour invents 40 nesting levels and the text report indent-runs off the
@@ -599,8 +580,13 @@ fn build(source: &Source, lines: &[Line]) -> Vec<Block> {
                 //    at a deeper indent (`Self {`) stays inside its parent rather
                 //    than growing an item. Without this a 897-line Rust file
                 //    produced 150 items.
-                // 3. **It has children**, so a leaf body (`def f():` followed by
-                //    statements) is not decomposed into one item per statement.
+                // 3. **It has children** — something indented deeper still, so
+                //    the block is a container (a section with subsections) and not
+                //    a leaf body. Without this, every function body in every
+                //    Python file decomposes into one item per statement:
+                //    `def f():` / `    a = 1` / `    b = 2` becomes three items.
+                //    With it, structure appears where a reader would navigate and
+                //    nowhere else.
                 let boundary = saw_blank || begins_declaration(&source.line_text(i + 1));
                 if boundary
                     && begins_declaration(&source.line_text(i + 1))
