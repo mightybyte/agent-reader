@@ -1347,6 +1347,36 @@ mod tests {
         assert_eq!(keys(&s), vec!["a"]);
     }
 
+    /// **The 1.6 GB case.** A JSONL file past the scan window must stop early
+    /// and say so, rather than walking gigabytes to answer.
+    ///
+    /// The test builds a file just over `UNBOUNDED_SCAN_BYTES` from records of
+    /// known length, so the lower bound on `records` is predictable: the walk
+    /// stops at the first line beginning past the window.
+    #[test]
+    fn an_oversized_jsonl_stops_scanning_and_says_so() {
+        let record = "{\"i\": 1, \"msg\": \"a record of known length\"}\n";
+        // Enough records to land just past the window.
+        let count = UNBOUNDED_SCAN_BYTES / record.len() + 100;
+        let text = record.repeat(count);
+        let source = Source::from_text(&text);
+        let s = Json.summarize(&source, &SummaryOptions::default());
+
+        assert_eq!(meta(&s, "shape"), "jsonl-unbounded");
+        assert_eq!(meta(&s, "records_exact"), "false");
+        assert_eq!(meta(&s, "valid_json"), "true");
+        assert_eq!(keys(&s), vec!["i", "msg"]);
+        // A lower bound, and an honest one: past the window, not zero.
+        let records: usize = meta(&s, "records").parse().unwrap();
+        assert!(
+            records > UNBOUNDED_SCAN_BYTES / record.len(),
+            "the walk must get past the window's worth of records: {records}"
+        );
+        assert!(records < count, "the walk must stop early: {records} of {count}");
+        // And no work proportional to the file: only the sampled fields exist.
+        assert_eq!(s.items.len(), 2);
+    }
+
     #[test]
     fn item_budget_caps_emission_but_not_the_count() {
         let body: Vec<String> = (0..ITEM_BUDGET + 50)
