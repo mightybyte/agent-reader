@@ -161,15 +161,20 @@ impl Ctx<'_> {
 
         let mut i = skip_ws(mb, 0, end);
 
-        // The file-level argument set: `{ config, pkgs, ... }:` or `pkgs:`.
-        let sig = match self.lambda_prefix(i, end) {
-            Some(after) => {
-                let span = Span::new(line_start(mb, i), after);
-                i = skip_ws(mb, after, end);
-                Some(span)
-            }
-            None => None,
-        };
+        // The file-level argument sets. Curried, they may be several:
+        // `{ pkgs }: { lib, ... }: { … }` is one function taking first `pkgs`
+        // and then a module's arguments, and nixpkgs writes it often enough that
+        // stopping at the first set left 10% of the corpus with a signature and
+        // nothing else. One span covers them all.
+        let mut sig: Option<Span> = None;
+        while let Some(after) = self.lambda_prefix(i, end) {
+            let span = Span::new(line_start(mb, i), after);
+            sig = Some(match sig {
+                Some(prev) => prev.merge(span),
+                None => span,
+            });
+            i = skip_ws(mb, after, end);
+        }
 
         // `let … in <expr>` at the top level: the bindings are declarations a
         // reader navigates by name and there is no attribute to own them.
@@ -183,6 +188,20 @@ impl Ctx<'_> {
             if let Some(close) = matching(mb, i, b'{', b'}', end) {
                 self.parse_entries(i, close, 0, None, true, &mut out);
             }
+        } else if out.is_empty() {
+            // The body is not an attribute set but an expression that produces
+            // one. By far the commonest file in a real corpus is a package
+            // derivation:
+            //
+            //     { lib, fetchgit, ... }:
+            //     buildNpmPackage {
+            //       pname = "…";
+            //     }
+            //
+            // and without this branch it summarised to its signature and
+            // nothing else — 77% of 43,257 real `.nix` files, which is not a
+            // summary but a refusal.
+            self.body_attrset(i, end, sig, &mut out);
         }
 
         // Fold the argument set into the item that follows it, the way the
@@ -196,14 +215,7 @@ impl Ctx<'_> {
                     first.span = first.span.merge(sig);
                     first.extras.push(("signature", "true".to_owned()));
                 }
-                None => {
-                    let label = self.signature_label(sig);
-                    // To the end of the line, because nothing follows to absorb
-                    // the rest of it: `{ }: "a"` would otherwise report a line
-                    // its span does not contain.
-                    let span = Span::new(sig.start, end_of_line(mb, sig.end, mb.len()));
-                    out.push(Decl::new(ItemKind::Signature, label, span, 0));
-                }
+                None => out.push(self.standalone_signature(sig)),
             }
         }
 
@@ -213,6 +225,16 @@ impl Ctx<'_> {
         // extends the span, and a partial overlap introduced by that extension
         // is exactly as unrenderable as one written in the file.
         drop_partial_overlaps(merge_inherits(out))
+    }
+
+    /// An argument set emitted as an item, for the file that has nothing to
+    /// fold it into.
+    fn standalone_signature(&self, sig: Span) -> Decl {
+        // To the end of the line, because nothing follows to absorb the rest of
+        // it: `{ }: "a"` would otherwise report a line its span does not
+        // contain.
+        let span = Span::new(sig.start, end_of_line(self.mb, sig.end, self.mb.len()));
+        Decl::new(ItemKind::Signature, self.signature_label(sig), span, 0)
     }
 
     /// The label for a standalone argument set: its parameter names.
@@ -226,10 +248,7 @@ impl Ctx<'_> {
         // become part of a label, and a label with a newline in it splits the
         // TSV outputs into two records.
         let text = self.mask.masked().get(sig.start..sig.end).unwrap_or("");
-        let inner = match (text.find('{'), text.find('}')) {
-            (Some(open), Some(close)) if close > open => &text[open + 1..close],
-            _ => text.trim_end_matches(':'),
-        };
+        let inner = parameter_list(text);
         // The parameter *names*, not the bindings: `pkgs ? import nixpkgs { … }`
         // is a default value, and it routinely spans several lines, so using it
         // whole puts a newline in a label that `-o labels` prints as one record
@@ -242,7 +261,7 @@ impl Ctx<'_> {
         if names.is_empty() {
             // A positional argument (`name:`, `default:`) has no parameter list
             // to name, so the label is the parameter itself.
-            let head = collapse(inner);
+            let head = collapse(&inner);
             if head.is_empty() {
                 truncate(&collapse(text), 80)
             } else {
@@ -316,12 +335,77 @@ impl Ctx<'_> {
                     .extra("path", segments.join(".")),
             );
             match self.bare_attrset_range(value_start, semi) {
+                // A set written inline continues the path: `inputs = { nixpkgs.url
+                // = …; }` is the same attribute as `inputs.nixpkgs.url = …`, and
+                // the issue names `inputs.*` as items a flake summary must have.
                 Some((o, c)) if flatten => {
                     self.parse_entries(o, c, depth + 1, Some(&label), false, out);
                 }
-                _ => self.descend(value_start, semi, depth + 1, out),
+                // One level only. A second is a data structure, and following it
+                // turns a config tree into a list of leaves.
+                Some(_) => {}
+                None => self.descend(value_start, semi, depth + 1, out),
             }
             i = semi + 1;
+        }
+    }
+
+    /// Report the attributes of the first attribute set the body expression
+    /// produces.
+    ///
+    /// An expression rather than a literal, so the set has to be found:
+    /// `buildNpmPackage { … }` and `stdenv.mkDerivation (finalAttrs: { … })` both
+    /// end in one, and in both it is the whole content of the file. The first
+    /// candidate wins and the scan stops, because a second set at this level is
+    /// an argument to something, not more of the file's structure.
+    ///
+    /// An argument set (`{ … }:` at the head of a lambda) is skipped rather than
+    /// mistaken for the body: its attributes are parameters, not declarations.
+    fn body_attrset(&self, start: usize, end: usize, sig: Option<Span>, out: &mut Vec<Decl>) {
+        let mb = self.mb;
+        // Only a body that *opens* with `with`/`assert` has introducer
+        // semicolons; anywhere else a `;` at depth zero is a sequence.
+        let introducers = matches!(word_at(mb, start), b"with" | b"assert");
+        let mut i = start;
+        while i < end {
+            match mb[i] {
+                b'{' => {
+                    let Some(close) = matching(mb, i, b'{', b'}', end) else {
+                        return;
+                    };
+                    if followed_by_colon(mb, close + 1, end) {
+                        // A lambda's parameter list; the body follows it.
+                        i = close + 1;
+                        continue;
+                    }
+                    let first = out.len();
+                    self.parse_entries(i, close, 0, None, true, out);
+                    // The argument set folds into the first attribute, exactly
+                    // as it does when the body is a literal set: the signature
+                    // describes the definition, so it belongs in its span
+                    // rather than in an item of its own.
+                    if let Some(sig) = sig {
+                        match out.get_mut(first) {
+                            Some(decl) => {
+                                decl.span = decl.span.merge(sig);
+                                decl.extras.push(("signature", "true".to_owned()));
+                            }
+                            None => {
+                                out.push(self.standalone_signature(sig));
+                            }
+                        }
+                    }
+                    return;
+                }
+                // A `;` at depth zero ends a `with …;` or `assert …;` body
+                // introducer — `with lib.types; { … }` and
+                // `assert cond; { … }` both put one before the set. Any other
+                // `;` means the body is a sequence rather than one expression,
+                // and there is no single set to report.
+                b';' if introducers => i += 1,
+                b';' => return,
+                _ => i += 1,
+            }
         }
     }
 
@@ -1025,6 +1109,35 @@ fn end_of_line(mb: &[u8], p: usize, end: usize) -> usize {
     j
 }
 
+/// The parameter lists of an argument-set span, joined by commas.
+///
+/// A curried lambda has several (`{ pkgs }: { lib, ... }:`), and the span covers
+/// them all, so every `{ … }` in it contributes. A positional parameter has no
+/// list at all, and contributes its own name.
+fn parameter_list(text: &str) -> String {
+    let mut names: Vec<String> = Vec::new();
+    let mut rest = text;
+    while let (Some(open), Some(close)) = (rest.find('{'), rest.find('}')) {
+        if close < open {
+            break;
+        }
+        names.push(rest[open + 1..close].to_owned());
+        rest = &rest[close + 1..];
+    }
+    if names.is_empty() {
+        // Positional parameters: every `name:` segment, in order. A curried
+        // `name: default:` is two parameters and the label says both.
+        let positional: Vec<String> = text
+            .split(':')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+        return positional.join(",");
+    }
+    names.join(",")
+}
+
 /// Offset of the bracket closing the one at `open`, counting nesting.
 fn matching(mb: &[u8], open: usize, o: u8, c: u8, end: usize) -> Option<usize> {
     let mut depth = 0i32;
@@ -1366,7 +1479,7 @@ mod tests {
         // `name:` and `default:` name themselves; there is no parameter list.
         assert_eq!(
             shape("name: default:\n  if name == \"\" then default else name\n"),
-            vec![(ItemKind::Signature, "name".to_owned(), 0)]
+            vec![(ItemKind::Signature, "name, default".to_owned(), 0)]
         );
     }
 
