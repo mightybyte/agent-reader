@@ -249,9 +249,12 @@ fn run() -> Result<ExitCode> {
         };
 
         let mut summary = summarizer.summarize(&source, &opts);
-        opts.apply_limit(&mut summary);
 
         if let Some(sel_text) = &cli.extract {
+            // Selection must see every filtered item, including ones the
+            // `--max-items` cap would hide. Truncation is for display, not for
+            // deciding what exists.
+            opts.apply_filters(&mut summary);
             let sels: Vec<Selector> =
                 select::parse_list(sel_text, kind_from_str).unwrap_or_else(|e| {
                     eprintln!("agr: {e}");
@@ -266,6 +269,7 @@ fn run() -> Result<ExitCode> {
             print!("{}", select::extract_text(&summary, &source, &hits));
             continue;
         }
+        opts.apply_limit(&mut summary);
         any_items |= !summary.items.is_empty();
 
         let text = output::render(&summary, &source, cli.out.into());

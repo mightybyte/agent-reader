@@ -61,12 +61,13 @@ impl SummaryOptions {
         }
     }
 
-    /// Apply the filters and the `max_items` cap.
+    /// Apply the item filters: severity and `--failures-only`.
     ///
-    /// `total_items` is recomputed after filtering so a truncated report says
-    /// "8 of 106" rather than "8 of 3817": the count a reader cares about is
-    /// the one that survived their own filter.
-    pub fn apply_limit(&self, summary: &mut Summary) {
+    /// Kept separate from [`SummaryOptions::apply_limit`] because selection by
+    /// selector must see every *filtered* item but must not be truncated by
+    /// `--max-items`. Selecting an item the cap hid is a bug: `-x foo -n 2`
+    /// would report "no item matches" for an item that plainly exists.
+    pub fn apply_filters(&self, summary: &mut Summary) {
         summary.items.retain(|i| self.wants_severity(i));
         // `--failures-only` must mean the same thing for every summarizer; a
         // flag that is silently ignored by some formats is worse than no flag.
@@ -88,6 +89,15 @@ impl SummaryOptions {
         }
         summary.total_items = summary.items.len();
         summary.truncated = false;
+    }
+
+    /// Apply the filters and the `max_items` cap.
+    ///
+    /// `total_items` is recomputed after filtering so a truncated report says
+    /// "8 of 106" rather than "8 of 3817": the count a reader cares about is
+    /// the one that survived their own filter.
+    pub fn apply_limit(&self, summary: &mut Summary) {
+        self.apply_filters(summary);
         if let Some(max) = self.max_items {
             if summary.items.len() > max {
                 summary.items.truncate(max);
@@ -228,4 +238,120 @@ pub fn detect_by_content(source: &Source) -> Option<Box<dyn Summarize>> {
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lang::haskell::Haskell;
+    use crate::lang::gha::GithubActions;
+    use crate::Source;
+
+    fn hs(src: &str) -> (Summary, Source) {
+        let source = Source::from_text(src);
+        let summary = Haskell.summarize(&source, &SummaryOptions::default());
+        (summary, source)
+    }
+
+    const FOUR: &str = "module M where\n\nalpha :: Int\nalpha = 1\n\nbeta :: Int\nbeta = 2\n\ngamma :: Int\ngamma = 3\n\ndelta :: Int\ndelta = 4\n";
+
+    #[test]
+    fn limit_truncates_for_display() {
+        let (mut s, _) = hs(FOUR);
+        // Five items: the module declaration plus four functions.
+        assert_eq!(s.items.len(), 5);
+        let opts = SummaryOptions {
+            max_items: Some(2),
+            ..Default::default()
+        };
+        opts.apply_limit(&mut s);
+        assert_eq!(s.items.len(), 2);
+        assert!(s.truncated);
+        assert_eq!(s.total_items, 5);
+    }
+
+    #[test]
+    fn filters_alone_do_not_truncate() {
+        // Selection runs after `apply_filters` but before `apply_limit`, so the
+        // filter stage must leave the item list whole.
+        let (mut s, _) = hs(FOUR);
+        let opts = SummaryOptions {
+            max_items: Some(2),
+            ..Default::default()
+        };
+        opts.apply_filters(&mut s);
+        assert_eq!(s.items.len(), 5, "filters must not apply the cap");
+        assert!(!s.truncated);
+        assert_eq!(s.total_items, 5);
+    }
+
+    #[test]
+    fn last_item_is_selectable_despite_the_cap() {
+        // The bug: `-x delta -n 2` reported "no item matches" because the cap
+        // ran before selection and hid `delta`.
+        let (mut s, _) = hs(FOUR);
+        let opts = SummaryOptions {
+            max_items: Some(2),
+            ..Default::default()
+        };
+        opts.apply_filters(&mut s);
+        let sel = crate::select::Selector::Substring("delta".into());
+        let hits = crate::select::resolve_one(&sel, &s);
+        assert_eq!(hits.len(), 1, "delta must survive selection under a cap");
+        assert_eq!(hits[0].1.label, "delta");
+    }
+
+    #[test]
+    fn severity_filter_still_applies_before_selection() {
+        // Filtering is different from truncation: an item filtered out by
+        // severity genuinely should not be selectable.
+        let (mut s, _) = hs(FOUR);
+        let opts = SummaryOptions {
+            min_severity: Some(crate::item::Severity::Error),
+            ..Default::default()
+        };
+        opts.apply_filters(&mut s);
+        // Haskell functions carry no severity, so all survive.
+        assert_eq!(s.items.len(), 5);
+    }
+
+    #[test]
+    fn failures_only_still_applies_before_selection() {
+        let src = "\
+================================================================================
+GitHub Actions CI log
+================================================================================
+Repository : a/b
+Workflow   : CI
+Run number : 1
+Conclusion : failure
+================================================================================
+
+JOBS
+  [1] Build  FAILURE  job 1
+
+================================================================================
+JOB LOG: 1_Build _ Build.txt
+================================================================================
+2026-01-01T00:00:00.0000000Z ##[group]Run make
+2026-01-01T00:00:01.0000000Z DRIFT: a is not a copy of b
+2026-01-01T00:00:02.0000000Z ##[endgroup]
+2026-01-01T00:00:03.0000000Z ##[error]Process completed with exit code 1.
+";
+        let source = Source::from_text(src);
+        let mut s = GithubActions.summarize(&source, &SummaryOptions::default());
+        let opts = SummaryOptions {
+            failures_only: true,
+            max_items: Some(1),
+            ..Default::default()
+        };
+        opts.apply_filters(&mut s);
+        // Filtering kept the failure; the cap has not run yet.
+        assert!(
+            s.items.iter().any(|i| i.label.contains("drift")),
+            "{:?}",
+            s.items.iter().map(|i| &i.label).collect::<Vec<_>>()
+        );
+        assert!(!s.truncated);
+    }
 }

@@ -43,6 +43,18 @@ pub enum Selector {
     Extra(String, String),
 }
 
+/// Compile a selector's regexes up front so a bad pattern is a loud error
+/// rather than a silent "no matches".
+///
+/// `matches` is called once per item and cannot fail; if compilation were left
+/// to it, `Err(_) => false` would turn a typo into a confident empty result.
+pub fn validate(sel: &Selector) -> Result<(), String> {
+    if let Selector::Regex(r) = sel {
+        regex::Regex::new(r).map_err(|e| format!("invalid regex {r:?}: {e}"))?;
+    }
+    Ok(())
+}
+
 /// Parse one selector.
 pub fn parse(text: &str, kinds: impl Fn(&str) -> Option<ItemKind>) -> Result<Selector, String> {
     let t = text.trim();
@@ -95,14 +107,71 @@ pub fn parse(text: &str, kinds: impl Fn(&str) -> Option<ItemKind>) -> Result<Sel
 }
 
 /// Parse a comma-separated selector list.
+///
+/// Commas separate selectors, so a literal comma inside a regular expression
+/// has to be escaped or the pattern is torn in two. `re:a{2,3}` would otherwise
+/// split into `re:a{2` and `3}`, the first of which fails to compile and the
+/// second of which is a substring selector for `3}` — a confident wrong answer.
+/// `re:a{2\,3}` is one selector and `re:a{2,3}` is a parse error the caller can
+/// see.
+///
+/// A backslash before a comma is removed so the regex engine sees a plain comma.
 pub fn parse_list(
     text: &str,
     kinds: impl Fn(&str) -> Option<ItemKind>,
 ) -> Result<Vec<Selector>, String> {
-    text.split(',')
+    split_unescaped(text)
+        .into_iter()
         .filter(|s| !s.trim().is_empty())
-        .map(|s| parse(s, &kinds))
+        .map(|s| {
+            let sel = parse(&s, &kinds).map_err(|e| {
+                // The commonest cause of a broken selector here is a regex
+                // containing a bare comma, which the list splitter took for a
+                // separator. Say so, instead of blaming the regex the user
+                // never wrote.
+                if s.contains('{') || s.contains('[') {
+                    format!("{e}\n  hint: commas separate selectors; write a literal comma inside a regex as \\,")
+                } else {
+                    e
+                }
+            })?;
+            validate(&sel).map_err(|e| {
+                if text.contains(',') {
+                    format!("{e}\n  hint: commas separate selectors; write a literal comma inside a regex as \\,")
+                } else {
+                    e
+                }
+            })?;
+            Ok(sel)
+        })
         .collect()
+}
+
+/// Split on commas that are not backslash-escaped, removing the escaping
+/// backslash.
+fn split_unescaped(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.peek() {
+                // An escaped comma is a literal comma.
+                Some(',') => {
+                    chars.next();
+                    cur.push(',');
+                }
+                // Any other escape is left for the regex engine to interpret.
+                _ => cur.push('\\'),
+            },
+            ',' => {
+                out.push(std::mem::take(&mut cur));
+            }
+            _ => cur.push(c),
+        }
+    }
+    out.push(cur);
+    out
 }
 
 /// Does `item` match `sel`?
@@ -114,6 +183,9 @@ pub fn matches(sel: &Selector, item: &Item, index: usize) -> bool {
         Selector::Kind(k) => item.kind == *k,
         Selector::Line(n) => *n >= item.first_line && *n <= item.last_line,
         Selector::Byte(b) => item.span.start == *b,
+        // Already compiled by `validate` at parse time; a failure here would
+        // mean the selector reached `matches` without passing through
+        // `parse_list`, so treat it as no-match rather than panicking.
         Selector::Regex(r) => match regex::Regex::new(r) {
             Ok(re) => re.is_match(&item.label),
             Err(_) => false,
@@ -273,6 +345,45 @@ mod tests {
         let sel = Selector::Kind(ItemKind::Function);
         let hits = resolve_one(&sel, &s);
         assert_eq!(hits.len(), 2);
+    }
+
+    #[test]
+    fn escaped_comma_is_a_literal_comma() {
+        // `re:a{2,3}` used to split into `re:a{2` and `3}`, the first of which
+        // fails to compile and the second of which is a substring selector.
+        // Escaping the comma makes it one selector.
+        let sels = parse_list(r"re:a{2\,3}", kind_lookup).unwrap();
+        assert_eq!(sels.len(), 1, "{sels:?}");
+        assert_eq!(sels[0], Selector::Regex("a{2,3}".into()));
+    }
+
+    #[test]
+    fn unescaped_comma_in_regex_is_a_loud_error() {
+        let err = parse_list("re:a{2,3}", kind_lookup).unwrap_err();
+        assert!(err.contains("invalid regex"), "{err}");
+        assert!(err.contains("hint"), "hint should mention comma escaping: {err}");
+    }
+
+    #[test]
+    fn invalid_regex_never_reaches_matching_silently() {
+        // The point of validating at parse time: `matches` returns bool and
+        // cannot report failure, so a bad pattern must not get that far.
+        assert!(parse_list("re:[unclosed", kind_lookup).is_err());
+        assert!(validate(&Selector::Regex("[unclosed".into())).is_err());
+        assert!(validate(&Selector::Regex("^ok$".into())).is_ok());
+    }
+
+    #[test]
+    fn comma_still_separates_distinct_selectors() {
+        let sels = parse_list("alpha,beta", kind_lookup).unwrap();
+        assert_eq!(sels.len(), 2);
+    }
+
+    #[test]
+    fn other_escapes_are_preserved_for_the_regex_engine() {
+        // A backslash before anything but a comma belongs to the regex.
+        let sels = parse_list(r"re:\d+", kind_lookup).unwrap();
+        assert_eq!(sels[0], Selector::Regex(r"\d+".into()));
     }
 
     #[test]
