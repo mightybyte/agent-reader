@@ -1013,6 +1013,9 @@ fn rust_literal_at(src: &[u8], i: usize) -> Option<(usize, usize, RustLiteral)> 
         let body = k + 1;
         let mut p = body;
         while p < n {
+            if src[p] == b'\n' && rust_resync(src, p + 1) {
+                return Some((i, p, RustLiteral::Raw));
+            }
             if src[p] != b'"' {
                 p += 1;
                 continue;
@@ -1027,8 +1030,8 @@ fn rust_literal_at(src: &[u8], i: usize) -> Option<(usize, usize, RustLiteral)> 
             // Too few hashes: this `"` is content, not the terminator.
             p += 1 + h;
         }
-        // Unterminated. A raw string may legally contain newlines and offers no
-        // recovery point, so there is nowhere else to stop.
+        // Unterminated. A raw string may legally contain newlines, so the only
+        // recovery point is a column-0 declaration; see [`rust_resync`].
         return Some((i, n, RustLiteral::Raw));
     }
 
@@ -1040,14 +1043,54 @@ fn rust_literal_at(src: &[u8], i: usize) -> Option<(usize, usize, RustLiteral)> 
         match src[p] {
             b'\\' => p = (p + 2).min(n),
             b'"' => return Some((i, p + 1, RustLiteral::Quoted)),
-            // A real Rust string may contain newlines, but an unterminated one
-            // would blank the rest of the file. Stopping at the line end loses a
-            // line rather than a module, which is the direction to fail in.
-            b'\n' => return Some((i, p, RustLiteral::Quoted)),
+            // A Rust string may contain newlines — SQL, JSON fixtures and
+            // `format!` templates all do — so a newline is not an error. It is,
+            // however, where an *unterminated* string can be caught: a line at
+            // column 0 that opens a declaration cannot be string content. See
+            // [`rust_resync`].
+            b'\n' if rust_resync(src, p + 1) => return Some((i, p, RustLiteral::Quoted)),
             _ => p += 1,
         }
     }
     Some((i, n, RustLiteral::Quoted))
+}
+
+/// Keywords that can only begin a declaration, used to resynchronise out of an
+/// unterminated string.
+///
+/// A Rust string may legitimately span lines, so a newline cannot end one. But an
+/// *unterminated* string — a file mid-edit, a stray quote in a doc example —
+/// would otherwise blank the rest of the module, and blanking real structure is
+/// a far worse failure than a slightly short span. A column-0 declaration
+/// keyword is proof that the literal ended at the previous line.
+const RUST_RESYNC: &[&[u8]] = &[
+    b"use",
+    b"mod",
+    b"pub",
+    b"struct",
+    b"enum",
+    b"trait",
+    b"impl",
+    b"fn",
+    b"type",
+    b"const",
+    b"static",
+    b"extern",
+    b"macro_rules",
+];
+
+/// Does a column-0 declaration begin at `at`?
+fn rust_resync(src: &[u8], at: usize) -> bool {
+    let rest = &src[at.min(src.len())..];
+    RUST_RESYNC.iter().any(|kw| match rest.strip_prefix(*kw) {
+        Some(after) => match after.first() {
+            // A keyword must be a whole word: `module` is not `mod`, and
+            // `function` is not `fn`.
+            Some(c) => !is_ident_byte(*c),
+            None => true,
+        },
+        None => false,
+    })
 }
 
 /// End offset of the char literal at `i`, or `None` when it is a lifetime.
