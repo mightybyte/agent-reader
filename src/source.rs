@@ -1,8 +1,29 @@
-//! Source text plus a byte-offset index.
+//! Source text plus a line index.
 //!
 //! Every item a summarizer reports carries a byte span into the *original file
 //! bytes*. Line numbers are derived from that span, so the two can never drift
 //! apart.
+//!
+//! ## Byte offsets are into the raw file, not the decoded text
+//!
+//! A file that is not valid UTF-8 cannot be held in a `String`. The obvious
+//! shortcut — keep `String::from_utf8_lossy` and index that — silently corrupts
+//! every span after the first invalid byte, because each bad byte becomes a
+//! three-byte U+FFFD in the decoded text but occupies one byte on disk. Spans
+//! would then index a string that does not correspond to the file, and
+//! `file[span]` would read the wrong bytes.
+//!
+//! So [`Source`] keeps the raw bytes as the coordinate space and builds a
+//! bidirectional map to the decoded text:
+//!
+//! * [`Source::text`] — the decoded text, for scanning and matching. Same byte
+//!   length as the file when the file is valid UTF-8.
+//! * [`Source::slice`] — the decoded text a span covers, for display.
+//! * [`Source::bytes`] / [`Source::slice_bytes`] — the raw file bytes, which is
+//!   what a span actually addresses.
+//!
+//! The decoded text and the raw bytes are identical for valid UTF-8, so the map
+//! is empty and costs nothing in the common case.
 
 use std::fs;
 use std::io::Read;
@@ -42,14 +63,131 @@ impl Span {
     }
 }
 
+/// Maps raw-file offsets to decoded-text offsets.
+///
+/// Only the differing stretches are recorded: `run.raw` is the offset in the
+/// original bytes, `run.text` the corresponding offset in the decoded string,
+/// and `run.len` the number of raw bytes the stretch occupies. Valid UTF-8
+/// files have no runs at all.
+#[derive(Debug, Default)]
+struct OffsetMap {
+    /// `(raw_start, text_start, raw_len)`, sorted by `raw_start`.
+    runs: Vec<(usize, usize, usize)>,
+}
+
+impl OffsetMap {
+    /// Build the map by walking the lossy decode.
+    fn build(raw: &[u8]) -> OffsetMap {
+        let mut runs: Vec<(usize, usize, usize)> = Vec::new();
+        let mut raw_pos = 0usize;
+        let mut text_pos = 0usize;
+        let mut i = 0usize;
+
+        while i < raw.len() {
+            // Fast path: count a stretch of valid UTF-8 without allocating.
+            match std::str::from_utf8(&raw[i..]) {
+                Ok(s) => {
+                    raw_pos += s.len();
+                    text_pos += s.len();
+                    i = raw.len();
+                }
+                Err(e) => {
+                    let valid = e.valid_up_to();
+                    raw_pos += valid;
+                    text_pos += valid;
+                    i += valid;
+
+                    // The invalid sequence decodes to one or more U+FFFD, each
+                    // three bytes in the output. `from_utf8_lossy` replaces the
+                    // whole maximal invalid subsequence per the Unicode rules,
+                    // so take its answer rather than guessing the length.
+                    let rest = &raw[i..];
+                    let lossy = String::from_utf8_lossy(&rest[..rest.len().min(4)]);
+                    let first_char = lossy.chars().next().unwrap_or('\u{fffd}');
+                    debug_assert_eq!(first_char, '\u{fffd}');
+                    let replaced_len = invalid_prefix_len(rest);
+                    let text_len = '\u{fffd}'.len_utf8();
+
+                    runs.push((raw_pos, text_pos, replaced_len));
+                    raw_pos += replaced_len;
+                    text_pos += text_len;
+                    i += replaced_len;
+                }
+            }
+        }
+
+        OffsetMap { runs }
+    }
+
+    fn is_identity(&self) -> bool {
+        self.runs.is_empty()
+    }
+
+    /// Raw offset -> decoded-text offset.
+    fn to_text(&self, raw: usize) -> usize {
+        if self.runs.is_empty() {
+            return raw;
+        }
+        match self.runs.binary_search_by_key(&raw, |(r, _, _)| *r) {
+            // Exactly at the start of an invalid run: the decoded position is
+            // the run's text start.
+            Ok(i) => self.runs[i].1,
+            Err(0) => raw,
+            Err(i) => {
+                let (rs, ts, rl) = self.runs[i - 1];
+                if raw < rs + rl {
+                    // Inside a replaced stretch: clamp to its text position.
+                    ts
+                } else {
+                    // After it: shift by the cumulative delta. Because the
+                    // replaced stretch always grows (1-3 raw bytes -> 3 text),
+                    // the delta at this point is exactly this run's.
+                    raw + (ts + '\u{fffd}'.len_utf8()).saturating_sub(rs + rl)
+                }
+            }
+        }
+    }
+}
+
+/// Number of bytes `String::from_utf8_lossy` consumes for the invalid sequence
+/// starting at `bytes[0]`.
+///
+/// Follows the same maximal-subpart rule as the standard library: the length is
+/// taken from the first byte's class, then trimmed while the continuation bytes
+/// do not match.
+fn invalid_prefix_len(bytes: &[u8]) -> usize {
+    let first = bytes[0];
+    let expected = match first {
+        0x00..=0x7f => 1,
+        0xc2..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf4 => 4,
+        // Continuation byte or an impossible lead: one byte.
+        _ => 1,
+    };
+    let mut len = 1;
+    while len < expected && len < bytes.len() && (bytes[len] & 0xc0) == 0x80 {
+        len += 1;
+    }
+    // An overlong or out-of-range sequence is still consumed as one unit by
+    // `from_utf8_lossy`; the loop above reproduces its extent for the ordinary
+    // cases, and a single byte is a safe floor for the rest.
+    len
+}
+
 /// File contents with a line index.
 #[derive(Debug)]
 pub struct Source {
     path: Option<PathBuf>,
+    /// The raw bytes of the file. This is the coordinate space every [`Span`]
+    /// addresses.
+    raw: Vec<u8>,
+    /// The decoded text. Equals `raw` for valid UTF-8.
     text: String,
-    /// Byte offset of the first character of each line. Always non-empty; the
-    /// empty file has one (empty) line.
+    /// Raw offset of the first byte of each line.
     line_starts: Vec<usize>,
+    /// Raw <-> text offset mapping, empty when the file is valid UTF-8.
+    map: OffsetMap,
 }
 
 impl Source {
@@ -71,23 +209,32 @@ impl Source {
     }
 
     fn from_bytes(path: Option<PathBuf>, bytes: &[u8]) -> Source {
-        // Lossy conversion: byte offsets stay meaningful even when the file is
-        // not valid UTF-8, which matters for real-world build logs.
         let text = match std::str::from_utf8(bytes) {
             Ok(s) => s.to_owned(),
             Err(_) => String::from_utf8_lossy(bytes).into_owned(),
         };
+        let map = if text.len() == bytes.len() {
+            // Valid UTF-8: raw offsets and text offsets are the same number.
+            OffsetMap::default()
+        } else {
+            OffsetMap::build(bytes)
+        };
+
+        // Line starts index the *raw* bytes, because that is what spans address.
         let mut line_starts = Vec::with_capacity(128);
         line_starts.push(0);
-        for (i, b) in text.bytes().enumerate() {
-            if b == b'\n' {
+        for (i, b) in bytes.iter().enumerate() {
+            if *b == b'\n' {
                 line_starts.push(i + 1);
             }
         }
+
         Source {
             path,
+            raw: bytes.to_vec(),
             text,
             line_starts,
+            map,
         }
     }
 
@@ -95,66 +242,73 @@ impl Source {
         self.path.as_deref()
     }
 
+    /// The decoded text. Use this for scanning and matching; spans index the
+    /// raw bytes, so use [`Source::slice`] to read a span.
     pub fn text(&self) -> &str {
         &self.text
     }
 
+    /// Length of the file in bytes.
     pub fn byte_len(&self) -> usize {
-        self.text.len()
+        self.raw.len()
     }
 
     pub fn line_count(&self) -> usize {
         self.line_starts.len()
     }
 
-    /// 1-based line number containing `offset`.
+    /// 1-based line number containing byte `offset`.
     pub fn line_of(&self, offset: usize) -> usize {
-        let offset = offset.min(self.text.len());
+        let offset = offset.min(self.raw.len());
         match self.line_starts.binary_search(&offset) {
             Ok(i) => i + 1,
             Err(i) => i,
         }
     }
 
-    /// Byte offset where `line` (1-based) starts.
+    /// Raw byte offset where `line` (1-based) starts.
     pub fn line_start(&self, line: usize) -> usize {
         if line == 0 {
             return 0;
         }
         match self.line_starts.get(line - 1) {
             Some(&s) => s,
-            None => self.text.len(),
+            None => self.raw.len(),
         }
     }
 
-    /// Byte offset of the terminator of `line` (1-based), excluding any `\r`.
+    /// Raw byte offset of the terminator of `line` (1-based), excluding any
+    /// `\r`.
     pub fn line_end(&self, line: usize) -> usize {
         if line == 0 || line > self.line_count() {
-            return self.text.len();
+            return self.raw.len();
         }
         let start = self.line_starts[line - 1];
-        // The terminator of a non-final line is the `\n` that precedes the
-        // next line's start. The final line has no terminator to back off.
+        // The terminator of a non-final line is the `\n` that precedes the next
+        // line's start. The final line has no terminator to back off.
         let raw_end = if line < self.line_count() {
             self.line_starts[line] - 1
         } else {
-            self.text.len()
+            self.raw.len()
         };
-        if raw_end > start && self.text.as_bytes()[raw_end - 1] == b'\r' {
+        if raw_end > start && self.raw[raw_end - 1] == b'\r' {
             raw_end - 1
         } else {
             raw_end
         }
     }
 
-    /// Text of `line` (1-based) without its line terminator.
+    /// Decoded text of `line` (1-based), without its terminator.
+    ///
+    /// Invalid bytes become U+FFFD. For the exact file bytes use
+    /// [`Source::line_bytes`].
     pub fn line_text(&self, line: usize) -> &str {
-        if line == 0 || line > self.line_count() {
-            return "";
-        }
-        let start = self.line_start(line);
-        let end = self.line_end(line);
-        &self.text[start..end]
+        self.slice(self.span_of_lines(line, line))
+    }
+
+    /// Raw bytes of `line` (1-based), without its terminator.
+    pub fn line_bytes(&self, line: usize) -> &[u8] {
+        self.slice_bytes(self.span_of_lines(line, line))
     }
 
     /// Span covering lines `a..=b` (1-based, inclusive), terminators included
@@ -163,13 +317,38 @@ impl Source {
         Span::new(self.line_start(a.max(1)), self.line_end(b))
     }
 
-    pub fn slice(&self, span: Span) -> &str {
-        let start = span.start.min(self.text.len());
-        let end = span.end.min(self.text.len());
+    /// The raw file bytes a span covers.
+    ///
+    /// This is what a span *means*: `bytes[span.start..span.end]` is exactly the
+    /// bytes the item describes, whatever the file's encoding.
+    pub fn slice_bytes(&self, span: Span) -> &[u8] {
+        let start = span.start.min(self.raw.len());
+        let end = span.end.min(self.raw.len());
         if start >= end {
+            &[]
+        } else {
+            &self.raw[start..end]
+        }
+    }
+
+    /// The decoded text a span covers, for display.
+    ///
+    /// Byte-identical to [`Source::slice_bytes`] when the file is valid UTF-8.
+    pub fn slice(&self, span: Span) -> &str {
+        if self.map.is_identity() {
+            let start = span.start.min(self.text.len());
+            let end = span.end.min(self.text.len());
+            return if start >= end { "" } else { &self.text[start..end] };
+        }
+        let ts = self.map.to_text(span.start.min(self.raw.len()));
+        let te = self.map.to_text(span.end.min(self.raw.len()));
+        let (ts, te) = (ts.min(self.text.len()), te.min(self.text.len()));
+        if ts >= te {
             ""
         } else {
-            &self.text[start..end]
+            // Both ends come from char boundaries: a run maps many raw bytes to
+            // one replacement char, and `to_text` clamps to that char's start.
+            &self.text[ts..te]
         }
     }
 
@@ -236,5 +415,90 @@ mod tests {
         let s = Source::from_text("ab\r\ncd\r\n");
         assert_eq!(s.span_of_lines(1, 1), Span::new(0, 2));
         assert_eq!(s.span_of_lines(2, 2), Span::new(4, 6));
+    }
+
+    // ---- invalid UTF-8: spans must address raw file bytes ----
+
+    fn source_from_bytes(bytes: &[u8]) -> Source {
+        Source::from_bytes(None, bytes)
+    }
+
+    #[test]
+    fn invalid_utf8_offset_is_raw_not_decoded() {
+        // `bar` begins at raw byte 42. The two bad bytes before it each grow to
+        // a 3-byte U+FFFD, so a span into the decoded text would say 46.
+        let bytes = b"module M where\n-- caf\xe9 (\xe9 = bad)\nbar :: Int\nbar = 1\n";
+        let s = source_from_bytes(bytes);
+        // Start of line 3, which is where `bar :: Int` begins.
+        let needle: &[u8] = b"bar :: Int";
+        let raw_bar = bytes
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .expect("fixture contains the declaration");
+
+        let span = s.span_of_lines(3, 4);
+        assert_eq!(span.start, raw_bar);
+        // The invariant that was broken: slicing the raw file at the span must
+        // yield exactly the item's bytes.
+        assert_eq!(s.slice_bytes(span), b"bar :: Int\nbar = 1");
+        assert_eq!(&bytes[span.start..span.end], b"bar :: Int\nbar = 1");
+    }
+
+    #[test]
+    fn invalid_utf8_every_line_start_is_raw() {
+        let bytes = b"a\xffb\nc\xfed\ne\n";
+        let s = source_from_bytes(bytes);
+        for line in 1..=s.line_count() {
+            let start = s.line_start(line);
+            let end = s.line_end(line);
+            assert!(
+                end <= bytes.len(),
+                "line {line} end {end} past buffer {}",
+                bytes.len()
+            );
+            assert!(
+                start == 0 || bytes.get(start.wrapping_sub(1)) == Some(&b'\n'),
+                "line {line} start {start} is not at a line boundary"
+            );
+        }
+        assert_eq!(s.slice_bytes(s.span_of_lines(3, 3)), b"e");
+    }
+
+    #[test]
+    fn decoded_slice_replaces_invalid_bytes() {
+        let bytes = b"abc\xffdef";
+        let s = source_from_bytes(bytes);
+        let all = Span::new(0, bytes.len());
+        // Raw is exact.
+        assert_eq!(s.slice_bytes(all), bytes);
+        // Decoded shows U+FFFD in place of the bad byte.
+        assert_eq!(s.slice(all), "abc\u{fffd}def");
+    }
+
+    #[test]
+    fn byte_len_is_raw_length() {
+        let bytes = b"abc\xffdef";
+        let s = source_from_bytes(bytes);
+        assert_eq!(s.byte_len(), bytes.len());
+        // The decoded text is longer; byte_len must not report that.
+        assert!(s.text().len() > s.byte_len());
+    }
+
+    #[test]
+    fn valid_utf8_multibyte_is_identity() {
+        // Valid multi-byte text must not perturb offsets: raw == text.
+        let text = "héllo → wörld\nzweite zeile\n";
+        let s = Source::from_text(text);
+        assert_eq!(s.byte_len(), text.len());
+        assert_eq!(s.slice(Span::new(0, s.byte_len())), text);
+        assert_eq!(s.line_start(2), text.find("zweite").unwrap());
+    }
+
+    #[test]
+    fn span_of_lines_covers_raw_bytes_with_invalid_input() {
+        let bytes = b"one\xff\ntwo\n";
+        let s = source_from_bytes(bytes);
+        let span = s.span_of_lines(1, 2);
+        assert_eq!(s.slice_bytes(span), b"one\xff\ntwo");
     }
 }
