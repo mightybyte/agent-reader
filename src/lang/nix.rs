@@ -94,20 +94,21 @@ impl Summarize for Nix {
         };
 
         let decls = ctx.file_decls();
-        let mut counts = (0usize, 0usize, 0usize, 0usize);
+        let mut counts = Counts::default();
         let mut items: Vec<Item> = Vec::new();
         for decl in decls {
+            let is_inherit = is_inherit(&decl);
             match decl.kind {
-                ItemKind::Attr => counts.0 += 1,
-                ItemKind::LetBinding => counts.1 += 1,
-                ItemKind::Inherit => counts.2 += 1,
-                ItemKind::Include => counts.3 += 1,
+                _ if is_inherit => counts.inherits += 1,
+                ItemKind::Attr => counts.attributes += 1,
+                ItemKind::Variable => counts.let_bindings += 1,
+                ItemKind::Import => counts.includes += 1,
                 _ => {}
             }
-            // `--no-noise` drops the two low-signal kinds: what a file pulls in
+            // `--no-noise` drops the two low-signal shapes: what a file pulls in
             // and what it inherits are setup, not structure. Same contract as
             // the Haskell and JavaScript summarizers' import sections.
-            if matches!(decl.kind, ItemKind::Include | ItemKind::Inherit) && !opts.include_noise {
+            if (is_inherit || decl.kind == ItemKind::Import) && !opts.include_noise {
                 continue;
             }
             if !opts.wants_kind(decl.kind) {
@@ -125,11 +126,11 @@ impl Summarize for Nix {
 
         let mut summary = Summary::new(source, self.name(), items)
             .with_metadata("language", "nix")
-            .with_metadata("attributes", counts.0.to_string());
+            .with_metadata("attributes", counts.attributes.to_string());
         for (key, n) in [
-            ("let_bindings", counts.1),
-            ("inherits", counts.2),
-            ("includes", counts.3),
+            ("let_bindings", counts.let_bindings),
+            ("inherits", counts.inherits),
+            ("includes", counts.includes),
         ] {
             if n > 0 {
                 summary = summary.with_metadata(key, n.to_string());
@@ -140,6 +141,21 @@ impl Summarize for Nix {
         }
         summary
     }
+}
+
+/// How many of each shape the file has.
+///
+/// Kept as named fields rather than a four-tuple because `attributes` and
+/// `inherits` are both `ItemKind::Attr` — an `inherit` is reported as an
+/// attribute carrying an `inherit` extra, so the count has to be taken from the
+/// extras rather than from the kind, and a tuple made that indistinguishable at
+/// the call site.
+#[derive(Default)]
+struct Counts {
+    attributes: usize,
+    let_bindings: usize,
+    inherits: usize,
+    includes: usize,
 }
 
 /// The source, its mask, and the masked bytes — the three things every scan
@@ -308,7 +324,7 @@ impl Ctx<'_> {
                 let semi = find_semi(mb, i, close).unwrap_or(close);
                 let span = Span::new(line_start(mb, i), end_of_line(mb, semi + 1, mb.len()));
                 let label = self.inherit_label(i + 7, semi);
-                out.push(Decl::new(ItemKind::Inherit, label, span, depth));
+                out.push(Decl::new(ItemKind::Attr, label, span, depth).extra("inherit", "true"));
                 i = semi + 1;
                 continue;
             }
@@ -334,6 +350,7 @@ impl Ctx<'_> {
             let span = Span::new(line_start(mb, i), end_of_line(mb, semi + 1, mb.len()));
             out.push(
                 Decl::new(ItemKind::Attr, truncate(&label, 120), span, depth)
+                    .extra("attr", label.clone())
                     .extra("path", segments.join(".")),
             );
             match self.bare_attrset_range(value_start, semi) {
@@ -529,7 +546,7 @@ impl Ctx<'_> {
                 };
                 let span = Span::new(line_start(mb, i), end_of_line(mb, semi + 1, mb.len()));
                 let label = self.inherit_label(i + 7, semi);
-                out.push(Decl::new(ItemKind::Inherit, label, span, depth));
+                out.push(Decl::new(ItemKind::Attr, label, span, depth).extra("inherit", "true"));
                 i = semi + 1;
                 continue;
             }
@@ -559,7 +576,8 @@ impl Ctx<'_> {
             let semi = self.value_end(value_start, limit);
             let span = Span::new(line_start(mb, i), end_of_line(mb, semi + 1, mb.len()));
             out.push(
-                Decl::new(ItemKind::LetBinding, truncate(&label, 120), span, depth)
+                Decl::new(ItemKind::Variable, truncate(&label, 120), span, depth)
+                    .extra("attr", label.clone())
                     .extra("path", segments.join(".")),
             );
             self.descend(value_start, semi, depth + 1, out);
@@ -636,7 +654,7 @@ impl Ctx<'_> {
                                 prev.label = truncate(&joined, 120);
                             }
                             _ => out.push(Decl::new(
-                                ItemKind::Include,
+                                ItemKind::Import,
                                 label,
                                 Span::new(ls, le),
                                 0,
@@ -1008,6 +1026,11 @@ fn drop_partial_overlaps(decls: Vec<Decl>) -> Vec<Decl> {
 /// item keeps the run from spending the item budget on the least interesting
 /// lines in the file. Only runs at the same nesting depth merge, so a `let`
 /// block's inherits never absorb the surrounding set's.
+/// Is this declaration an `inherit` run?
+fn is_inherit(decl: &Decl) -> bool {
+    decl.extras.iter().any(|(k, v)| *k == "inherit" && v == "true")
+}
+
 fn merge_inherits(decls: Vec<Decl>) -> Vec<Decl> {
     let mut out: Vec<Decl> = Vec::with_capacity(decls.len());
     let mut run: Option<Decl> = None;
@@ -1019,7 +1042,12 @@ fn merge_inherits(decls: Vec<Decl>) -> Vec<Decl> {
     }
 
     for decl in decls {
-        if decl.kind != ItemKind::Inherit {
+        // Keyed on the `inherit` extra, not on the kind: an `inherit` is
+        // reported as an `Attr` (Nix has one declaration kind and the crate
+        // must not grow one just for this), so the kind alone cannot tell a run
+        // of `inherit a b;` from two ordinary attributes — and merging those
+        // would join `description` and `nixConfig` into one item.
+        if !is_inherit(&decl) {
             flush(&mut run, &mut out);
             out.push(decl);
             continue;
@@ -1299,8 +1327,8 @@ mod tests {
             shape(src),
             vec![
                 (ItemKind::Attr, "outputs".to_owned(), 0),
-                (ItemKind::LetBinding, "systems".to_owned(), 1),
-                (ItemKind::LetBinding, "pkgs".to_owned(), 1),
+                (ItemKind::Variable, "systems".to_owned(), 1),
+                (ItemKind::Variable, "pkgs".to_owned(), 1),
             ]
         );
     }
@@ -1327,9 +1355,9 @@ mod tests {
             shape(src),
             vec![
                 (ItemKind::Attr, "imports".to_owned(), 0),
-                (ItemKind::Include, "./b.nix".to_owned(), 0),
+                (ItemKind::Import, "./b.nix".to_owned(), 0),
                 (ItemKind::Attr, "x".to_owned(), 0),
-                (ItemKind::Include, "./c.nix".to_owned(), 0),
+                (ItemKind::Import, "./c.nix".to_owned(), 0),
             ]
         );
     }
@@ -1341,7 +1369,7 @@ mod tests {
         // would just say it twice.
         let src = "{\n  x = [ (import ./a.nix) (import ./b.nix) ];\n}\n";
         let all = decls(src);
-        let includes: Vec<&Decl> = all.iter().filter(|d| d.kind == ItemKind::Include).collect();
+        let includes: Vec<&Decl> = all.iter().filter(|d| d.kind == ItemKind::Import).collect();
         assert_eq!(includes.len(), 1);
         assert_eq!(includes[0].label, "./a.nix, ./b.nix");
         let attr = all.iter().find(|d| d.kind == ItemKind::Attr).unwrap();
@@ -1356,7 +1384,7 @@ mod tests {
     fn inherits_are_grouped_and_named() {
         let src = "{\n  inherit a b;\n  inherit (pkgs) c;\n  x = 1;\n}\n";
         let d = decls(src);
-        let inherit: Vec<&Decl> = d.iter().filter(|d| d.kind == ItemKind::Inherit).collect();
+        let inherit: Vec<&Decl> = d.iter().filter(|d| is_inherit(d)).collect();
         assert_eq!(inherit.len(), 1, "consecutive inherits are one item");
         assert_eq!(inherit[0].label, "a, b, c");
     }
@@ -1400,8 +1428,8 @@ mod tests {
         assert_eq!(
             shape("let\n  pkgs = import <nixpkgs> { };\nin\n{\n  x = 1;\n}\n"),
             vec![
-                (ItemKind::LetBinding, "pkgs".to_owned(), 0),
-                (ItemKind::Include, "<nixpkgs>".to_owned(), 0),
+                (ItemKind::Variable, "pkgs".to_owned(), 0),
+                (ItemKind::Import, "<nixpkgs>".to_owned(), 0),
                 (ItemKind::Attr, "x".to_owned(), 0),
             ]
         );
@@ -1588,7 +1616,7 @@ mod tests {
         let d = drop_partial_overlaps(vec![
             // Nesting survives: a `let` binding inside its attribute.
             Decl::new(ItemKind::Attr, "outer", Span::new(0, 30), 0),
-            Decl::new(ItemKind::LetBinding, "inner", Span::new(5, 10), 1),
+            Decl::new(ItemKind::Variable, "inner", Span::new(5, 10), 1),
             // Two items with one span are one statement about that line.
             Decl::new(ItemKind::Attr, "same-a", Span::new(40, 50), 0),
             Decl::new(ItemKind::Attr, "same-b", Span::new(40, 50), 0),
@@ -1607,8 +1635,8 @@ mod tests {
     #[test]
     fn merging_inherits_at_different_depths_keeps_them_apart() {
         let d = merge_inherits(vec![
-            Decl::new(ItemKind::Inherit, "a", Span::new(0, 10), 0),
-            Decl::new(ItemKind::Inherit, "b", Span::new(11, 20), 1),
+            Decl::new(ItemKind::Attr, "a", Span::new(0, 10), 0),
+            Decl::new(ItemKind::Attr, "b", Span::new(11, 20), 1),
         ]);
         assert_eq!(d.len(), 2);
     }

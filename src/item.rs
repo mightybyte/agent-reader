@@ -58,15 +58,15 @@ pub enum ItemKind {
     /// An ambient `declare …` statement.
     Declare,
     // Nix
-    /// An attribute of an attribute set: `name = value;`, or a dotted path
+    /// A Nix attribute: `name = value;`, or a dotted path
     /// `inputs.nixpkgs.url = …` flattened into one label.
+    ///
+    /// One kind for Nix's declarations, because Nix has exactly one: an
+    /// attribute. A `let` binding is reported as [`ItemKind::Variable`] (its
+    /// nearest existing relative — a named local) and an `import ./x.nix`
+    /// include as [`ItemKind::Import`], so no other kind has to be invented for
+    /// a construct the crate already has a vocabulary for.
     Attr,
-    /// A `let` binding: `name = value;` between `let` and `in`.
-    LetBinding,
-    /// An `inherit` line (a consecutive run of them is one item).
-    Inherit,
-    /// An `import ./x.nix` include.
-    Include,
     // CI / build logs
     Section,
     Error,
@@ -119,9 +119,6 @@ impl ItemKind {
         ItemKind::Export,
         ItemKind::Declare,
         ItemKind::Attr,
-        ItemKind::LetBinding,
-        ItemKind::Inherit,
-        ItemKind::Include,
         ItemKind::Section,
         ItemKind::Error,
         ItemKind::Warning,
@@ -163,12 +160,6 @@ impl ItemKind {
             ItemKind::Export => "export",
             ItemKind::Declare => "declare",
             ItemKind::Attr => "attr",
-            ItemKind::LetBinding => "let",
-            ItemKind::Inherit => "inherit",
-            // `include` rather than `import`, because `import` already means the
-            // Haskell module list and the JavaScript import block, both of which
-            // are a different thing from a Nix file include.
-            ItemKind::Include => "include",
             ItemKind::Section => "section",
             ItemKind::Error => "error",
             ItemKind::Warning => "warning",
@@ -221,13 +212,9 @@ impl ItemKind {
             ItemKind::Declare => 19,
             ItemKind::Method => 20,
             ItemKind::Variable => 28,
-            // Nix: attributes are the file's structure, so they rank with the
-            // declaration kinds; a `let` binding is a local and ranks below
-            // them. An include is a module dependency, ranked with `Import`.
+            // Nix: an attribute is the file's structure, so it ranks with the
+            // declaration kinds.
             ItemKind::Attr => 13,
-            ItemKind::Include => 12,
-            ItemKind::LetBinding => 28,
-            ItemKind::Inherit => 29,
             ItemKind::Heading => 30,
             ItemKind::Unknown => 40,
         }

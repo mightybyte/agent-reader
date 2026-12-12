@@ -262,11 +262,10 @@ fn comparable_kind(kind: ItemKind) -> bool {
             | ItemKind::Function
             | ItemKind::Variable
             | ItemKind::Namespace
-            // Nix. A `let` binding is a local, like `Variable`, and a
-            // declaration the fallback's model has a fair shot at finding, so
-            // it is comparable too.
+            // Nix. An attribute is the file's structure, and the fallback's
+            // model has a fair shot at finding it as a region, so it is
+            // comparable. (`let` bindings are already `Variable`, above.)
             | ItemKind::Attr
-            | ItemKind::LetBinding
     )
 }
 

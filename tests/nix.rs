@@ -302,14 +302,14 @@ fn let_bindings_nest_under_their_attribute() {
     let bindings: Vec<&str> = summary
         .items
         .iter()
-        .filter(|i| i.kind == ItemKind::LetBinding)
+        .filter(|i| i.kind == ItemKind::Variable)
         .map(|i| i.label.as_str())
         .collect();
     assert_eq!(bindings, vec!["pkgs", "version", "craneLib", "agr"], "{bindings:?}");
     for item in summary
         .items
         .iter()
-        .filter(|i| i.kind == ItemKind::LetBinding)
+        .filter(|i| i.kind == ItemKind::Variable)
     {
         assert!(
             item.depth > outputs.depth,
@@ -363,16 +363,30 @@ fn an_argument_set_with_no_item_to_fold_into_is_a_signature() {
 }
 
 /// **Acceptance 3d — `inherit` lines are grouped**, and named.
+///
+/// An `inherit` is reported as an `Attr` carrying `extras.inherit = "true"`
+/// rather than as a kind of its own: Nix has one declaration kind, and the
+/// crate does not grow a variant for a construct it can already describe.
 #[test]
 fn inherits_are_grouped_and_named() {
     let (summary, _) = summarize_default("nix/module.nix");
     let inherits: Vec<&str> = summary
         .items
         .iter()
-        .filter(|i| i.kind == ItemKind::Inherit)
+        .filter(|i| i.extras.get("inherit").map(String::as_str) == Some("true"))
         .map(|i| i.label.as_str())
         .collect();
     assert_eq!(inherits, vec!["mkIf, mkOption, types"]);
+    // And they are ordinary attributes, not a kind of their own — selectable
+    // with `-k attr` and distinguishable by the extra.
+    assert!(
+        summary
+            .items
+            .iter()
+            .filter(|i| i.extras.get("inherit").map(String::as_str) == Some("true"))
+            .all(|i| i.kind == ItemKind::Attr),
+        "an inherit is an attribute, not a new kind"
+    );
 }
 
 /// **Acceptance 3e — `import ./x.nix` is an include.**
@@ -382,14 +396,14 @@ fn imports_are_includes_labelled_by_their_path() {
     let includes: Vec<&str> = summary
         .items
         .iter()
-        .filter(|i| i.kind == ItemKind::Include)
+        .filter(|i| i.kind == ItemKind::Import)
         .map(|i| i.label.as_str())
         .collect();
     assert_eq!(includes, vec!["./default.nix"], "{includes:?}");
 
     let (flake, _) = summarize_default("nix/flake.nix");
     assert!(
-        flake.items.iter().any(|i| i.kind == ItemKind::Include),
+        flake.items.iter().any(|i| i.kind == ItemKind::Import),
         "the flake imports nixpkgs"
     );
 }
@@ -510,21 +524,14 @@ fn no_noise_drops_the_module_dependencies() {
     let (full, _) = summarize_default("nix/flake.nix");
     let (filtered, _) = summarize_as("nix", "nix/flake.nix", &quiet);
     assert!(
-        full.items.iter().any(|i| i.kind == ItemKind::Include),
+        full.items.iter().any(|i| i.kind == ItemKind::Import),
         "the fixture must have an include for this test to mean anything"
     );
     assert!(
-        !filtered
-            .items
-            .iter()
-            .any(|i| matches!(i.kind, ItemKind::Include | ItemKind::Inherit)),
+        !filtered.items.iter().any(is_noise),
         "--no-noise must drop includes and inherits"
     );
-    let dropped = full
-        .items
-        .iter()
-        .filter(|i| matches!(i.kind, ItemKind::Include | ItemKind::Inherit))
-        .count();
+    let dropped = full.items.iter().filter(|i| is_noise(i)).count();
     assert_eq!(filtered.items.len(), full.items.len() - dropped);
 }
 
@@ -585,6 +592,15 @@ fn beats_the_fallback_on_labels() {
             custom.items.iter().map(|i| i.kind.as_str()).collect();
         assert!(kinds.len() > 1, "{fixture}: expected several kinds, got {kinds:?}");
     }
+}
+
+/// Is this item one of the two low-signal shapes `--no-noise` drops?
+///
+/// An include is an `Import` and an inherit is an `Attr` with an extra, so the
+/// predicate has to look at both the kind and the extras.
+fn is_noise(item: &agent_reader::Item) -> bool {
+    item.kind == ItemKind::Import
+        || item.extras.get("inherit").map(String::as_str) == Some("true")
 }
 
 /// Is this label a name rather than a source line?
