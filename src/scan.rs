@@ -11,6 +11,20 @@
 
 use crate::source::Span;
 
+/// One comment the masker blanked.
+///
+/// Recorded because a doc comment is blanked like any other comment but belongs
+/// to the item *below* it, and a summarizer folding doc comments into their item
+/// cannot recover the positions from spaces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Comment {
+    /// The comment's bytes, delimiter included.
+    pub span: Span,
+    /// True for `//!` and `/*!`, which document the enclosing module or block
+    /// rather than the item that follows.
+    pub inner: bool,
+}
+
 /// Text with comments and string/char literals replaced by spaces.
 #[derive(Debug)]
 pub struct Mask {
@@ -23,15 +37,13 @@ pub struct Mask {
     /// erased. Recording the spans lets a summarizer read the original bytes
     /// back without re-scanning.
     literals: Vec<Span>,
-    /// Spans of leading trivia: the comment and attribute lines that belong to
-    /// the declaration *below* them rather than to themselves.
+    /// Every comment the masker blanked, in file order.
     ///
-    /// Only the Rust masker fills this. `/// A session.` and
-    /// `#[derive(Debug)]` are printed on their own lines but describe the item
-    /// that follows, so the summarizer folds their lines into that item's span.
-    /// The comments are blanked, so their positions cannot be recovered from the
-    /// masked text — this is the side channel that keeps them.
-    trivia: Vec<Span>,
+    /// A doc comment is blanked like any other, but it belongs to the item
+    /// *below* it. A summarizer folding doc comments into their item therefore
+    /// needs the positions back, and spaces cannot give them. Only the Rust
+    /// masker fills this; every other format leaves it empty.
+    comments: Vec<Comment>,
 }
 
 impl Mask {
@@ -52,11 +64,11 @@ impl Mask {
         &self.literals
     }
 
-    /// Spans of leading trivia (doc comments and attributes), in file order.
+    /// Every comment the masker blanked, in file order.
     ///
     /// Only the Rust masker fills this; every other format leaves it empty.
-    pub fn trivia(&self) -> &[Span] {
-        &self.trivia
+    pub fn comments(&self) -> &[Comment] {
+        &self.comments
     }
 
     /// Build a mask for Haskell source.
@@ -164,7 +176,7 @@ impl Mask {
                 .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
             pragmas,
             literals: Vec::new(),
-            trivia: Vec::new(),
+            comments: Vec::new(),
         }
     }
 
@@ -174,7 +186,7 @@ impl Mask {
             masked: text.to_owned(),
             pragmas: Vec::new(),
             literals: Vec::new(),
-            trivia: Vec::new(),
+            comments: Vec::new(),
         }
     }
 
@@ -648,7 +660,7 @@ fn javascript_mask(text: &str, jsx: bool) -> Mask {
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
         pragmas: Vec::new(),
         literals,
-        trivia: Vec::new(),
+        comments: Vec::new(),
     }
 }
 
@@ -875,6 +887,7 @@ fn rust_mask(text: &str) -> Mask {
     let n = src.len();
     let mut out = src.to_vec();
     let mut literals: Vec<Span> = Vec::new();
+    let mut comments: Vec<Comment> = Vec::new();
     let mut i = 0usize;
 
     while i < n {
@@ -893,6 +906,10 @@ fn rust_mask(text: &str) -> Mask {
                 while i < n && src[i] != b'\n' {
                     i += 1;
                 }
+                comments.push(Comment {
+                    span: Span::new(start, i),
+                    inner: src.get(start + 2) == Some(&b'!'),
+                });
                 blank(&mut out, start, i);
             }
             b'/' if i + 1 < n && src[i + 1] == b'*' => {
@@ -916,6 +933,10 @@ fn rust_mask(text: &str) -> Mask {
                         i += 1;
                     }
                 }
+                comments.push(Comment {
+                    span: Span::new(start, i),
+                    inner: src.get(start + 2) == Some(&b'!'),
+                });
                 blank(&mut out, start, i);
             }
             b'\'' => match rust_char_end(src, i) {
@@ -936,7 +957,7 @@ fn rust_mask(text: &str) -> Mask {
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
         pragmas: Vec::new(),
         literals,
-        trivia: Vec::new(),
+        comments,
     }
 }
 

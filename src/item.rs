@@ -57,6 +57,19 @@ pub enum ItemKind {
     Export,
     /// An ambient `declare …` statement.
     Declare,
+    // Rust
+    /// `struct Foo { … }`
+    Struct,
+    /// `impl Trait for Type { … }` / `impl Type { … }`
+    Impl,
+    /// `trait Foo { … }`
+    Trait,
+    /// `mod foo;` / `mod foo { … }`
+    Mod,
+    /// `macro_rules! foo { … }`
+    MacroRules,
+    /// `static NAME: T = …;`
+    Static,
     // CI / build logs
     Section,
     Error,
@@ -108,6 +121,12 @@ impl ItemKind {
         ItemKind::Namespace,
         ItemKind::Export,
         ItemKind::Declare,
+        ItemKind::Struct,
+        ItemKind::Impl,
+        ItemKind::Trait,
+        ItemKind::Mod,
+        ItemKind::MacroRules,
+        ItemKind::Static,
         ItemKind::Section,
         ItemKind::Error,
         ItemKind::Warning,
@@ -148,6 +167,12 @@ impl ItemKind {
             ItemKind::Namespace => "namespace",
             ItemKind::Export => "export",
             ItemKind::Declare => "declare",
+            ItemKind::Struct => "struct",
+            ItemKind::Impl => "impl",
+            ItemKind::Trait => "trait",
+            ItemKind::Mod => "mod",
+            ItemKind::MacroRules => "macro",
+            ItemKind::Static => "static",
             ItemKind::Section => "section",
             ItemKind::Error => "error",
             ItemKind::Warning => "warning",
@@ -198,6 +223,15 @@ impl ItemKind {
             ItemKind::Class => 14,
             ItemKind::Export => 12,
             ItemKind::Declare => 19,
+            // Ranked beside the TypeScript declaration kinds: a reader opening a
+            // Rust file wants the types and traits before the functions, and the
+            // functions before the constants.
+            ItemKind::Struct => 14,
+            ItemKind::Trait => 16,
+            ItemKind::Impl => 18,
+            ItemKind::Mod => 11,
+            ItemKind::MacroRules => 21,
+            ItemKind::Static => 28,
             ItemKind::Method => 20,
             ItemKind::Variable => 28,
             ItemKind::Heading => 30,
