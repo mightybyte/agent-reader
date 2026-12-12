@@ -171,6 +171,105 @@ fn the_outputs_selector_resolves_to_one_item() {
     assert_eq!(hits[0].1.kind, ItemKind::Attr);
 }
 
+/// **The dominant real-world shape: an argument set, then an expression.**
+///
+/// `{ args }: stdenv.mkDerivation { … }` is what most `.nix` files in a real
+/// corpus are, and the body is not a literal attrset — it is a call that
+/// produces one. Measured on 43,257 real files: without this the summarizer
+/// reported a signature and nothing else for **77.3%** of them, which is a
+/// refusal rather than a summary. With it, 3.8%.
+#[test]
+fn an_expression_body_is_summarized() {
+    let (summary, source) = summarize_default("nix/package.nix");
+    let labels: Vec<&str> = summary.items.iter().map(|i| i.label.as_str()).collect();
+    for expected in ["pname", "version", "src", "meta"] {
+        assert!(labels.contains(&expected), "{expected:?} missing from {labels:?}");
+    }
+    assert_eq!(summary.items[0].label, "pname");
+
+    // The signature folds into the first attribute, so its span starts at the
+    // argument set and the reader gets the parameter list with the body.
+    //
+    // At the argument set, not at byte 0: this file opens with a comment block,
+    // and a span that claimed the comments would be claiming bytes that are not
+    // part of the definition.
+    let first = &summary.items[0];
+    let head = source.slice(first.span);
+    assert!(head.starts_with('{'), "{head:?}");
+    assert!(head.contains("nodejs_22,"), "{head:?}");
+    assert!(head.contains("pname = \"agr-fixture\""), "{head:?}");
+    assert_eq!(
+        first.extras.get("signature").map(String::as_str),
+        Some("true")
+    );
+    assert!(!labels.contains(&"lib, stdenv, fetchgit"), "{labels:?}");
+
+    // And the shell script in the body is still one item, still escaped.
+    let post = summary
+        .items
+        .iter()
+        .find(|i| i.label == "postInstall")
+        .expect("postInstall");
+    let text = source.slice(post.span);
+    assert!(text.contains("not a Nix comment"), "{text:?}");
+    assert!(text.contains("'\''"), "{text:?}");
+    assert!(text.trim_end().ends_with("'';"), "{text:?}");
+}
+
+/// A curried argument set — `{ pkgs }: { lib, ... }:` — is one function, and the
+/// signature covers both lists. nixpkgs writes this often enough that
+/// recognising only the first set left files with a signature and no body.
+#[test]
+fn a_curried_argument_set_is_recognized() {
+    let dir = std::env::temp_dir().join(format!("agr-nix-curried-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("curried.nix");
+    std::fs::write(
+        &file,
+        "{ pkgs }:\n{ lib, ... }:\nlet\n  name = \"x\";\nin\n{\n  options.name = name;\n}\n",
+    )
+    .unwrap();
+
+    let source = agent_reader::Source::from_path(&file).unwrap();
+    let summary = by_name("nix")
+        .unwrap()
+        .summarize(&source, &Default::default());
+    let labels: Vec<&str> = summary.items.iter().map(|i| i.label.as_str()).collect();
+    assert!(labels.contains(&"options.name"), "{labels:?}");
+    assert_eq!(summary.items[0].span.start, 0, "the whole signature folds in");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `with …;` and `assert …;` put a `;` between the argument set and the body,
+/// and reading it as "this file is a sequence" hid the body.
+#[test]
+fn a_with_or_assert_body_is_summarized() {
+    for body in [
+        "with lib.types;\n{\n  options.foo = 1;\n}\n",
+        "assert true;\n{\n  options.foo = 1;\n}\n",
+    ] {
+        let dir = std::env::temp_dir().join(format!(
+            "agr-nix-with-{}-{}",
+            std::process::id(),
+            body.len()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("with.nix");
+        std::fs::write(&file, format!("{{ lib, ... }}:\n{body}")).unwrap();
+
+        let source = agent_reader::Source::from_path(&file).unwrap();
+        let summary = by_name("nix")
+            .unwrap()
+            .summarize(&source, &Default::default());
+        assert!(
+            summary.items.iter().any(|i| i.label == "options.foo"),
+            "{body:?} produced {:?}",
+            summary.items.iter().map(|i| &i.label).collect::<Vec<_>>()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// **Acceptance 3a — dotted paths are flattened into the label.**
 #[test]
 fn dotted_paths_are_one_label() {

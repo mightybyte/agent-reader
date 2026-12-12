@@ -166,15 +166,17 @@ impl Ctx<'_> {
         // and then a module's arguments, and nixpkgs writes it often enough that
         // stopping at the first set left 10% of the corpus with a signature and
         // nothing else. One span covers them all.
+        let sig_start = i;
         let mut sig: Option<Span> = None;
         while let Some(after) = self.lambda_prefix(i, end) {
-            let span = Span::new(line_start(mb, i), after);
+            let span = Span::new(i, after);
             sig = Some(match sig {
                 Some(prev) => prev.merge(span),
                 None => span,
             });
             i = skip_ws(mb, after, end);
         }
+        let sig = sig.map(|s| Span::new(line_start(mb, sig_start), s.end));
 
         // `let … in <expr>` at the top level: the bindings are declarations a
         // reader navigates by name and there is no attribute to own them.
@@ -363,6 +365,7 @@ impl Ctx<'_> {
     /// mistaken for the body: its attributes are parameters, not declarations.
     fn body_attrset(&self, start: usize, end: usize, sig: Option<Span>, out: &mut Vec<Decl>) {
         let mb = self.mb;
+
         // Only a body that *opens* with `with`/`assert` has introducer
         // semicolons; anywhere else a `;` at depth zero is a sequence.
         let introducers = matches!(word_at(mb, start), b"with" | b"assert");
@@ -387,7 +390,16 @@ impl Ctx<'_> {
                     if let Some(sig) = sig {
                         match out.get_mut(first) {
                             Some(decl) => {
-                                decl.span = decl.span.merge(sig);
+                                // Back to the start of the signature's own line,
+                                // so the folded span really does open the file:
+                                // `merge` would take the signature's first byte,
+                                // which is the indentation-stripped `{` of a
+                                // multi-line argument list only when the file
+                                // starts at column 0 — and it does not always.
+                                decl.span = decl.span.merge(Span::new(
+                                    line_start(mb, sig.start),
+                                    sig.end,
+                                ));
                                 decl.extras.push(("signature", "true".to_owned()));
                             }
                             None => {
