@@ -57,6 +57,11 @@ pub enum ItemKind {
     Export,
     /// An ambient `declare …` statement.
     Declare,
+    // JSON / JSONL
+    /// A JSON object key (top level), or a field of a JSONL record.
+    Key,
+    /// A sampled element of a top-level JSON array.
+    Element,
     // CI / build logs
     Section,
     Error,
@@ -108,6 +113,8 @@ impl ItemKind {
         ItemKind::Namespace,
         ItemKind::Export,
         ItemKind::Declare,
+        ItemKind::Key,
+        ItemKind::Element,
         ItemKind::Section,
         ItemKind::Error,
         ItemKind::Warning,
@@ -148,6 +155,8 @@ impl ItemKind {
             ItemKind::Namespace => "namespace",
             ItemKind::Export => "export",
             ItemKind::Declare => "declare",
+            ItemKind::Key => "key",
+            ItemKind::Element => "element",
             ItemKind::Section => "section",
             ItemKind::Error => "error",
             ItemKind::Warning => "warning",
@@ -188,6 +197,11 @@ impl ItemKind {
             ItemKind::OtherDecl => 27,
             ItemKind::Job => 3,
             ItemKind::Step => 4,
+            // A JSON key or a sampled array element is the only structure the
+            // format has, so it ranks just below the log sections that play the
+            // same role in a log.
+            ItemKind::Key => 5,
+            ItemKind::Element => 6,
             // Ranked with the Haskell declaration kinds: a reader looking at a
             // TypeScript file wants the interfaces and functions before the
             // bindings, and the bindings before nothing at all.

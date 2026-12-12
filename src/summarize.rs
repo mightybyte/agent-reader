@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::item::ItemKind;
-use crate::lang::{ci, gha, haskell, javascript, markdown, text};
+use crate::lang::{ci, gha, haskell, javascript, json, markdown, text};
 use crate::source::Source;
 use crate::Summary;
 
@@ -122,6 +122,7 @@ pub fn all() -> Vec<Box<dyn Summarize>> {
         Box::new(ci::CiLog),
         Box::new(javascript::JavaScript),
         Box::new(markdown::Markdown),
+        Box::new(json::Json),
         Box::new(text::Text),
     ]
 }
@@ -171,6 +172,11 @@ fn detect_by_exact_path(path: &Path) -> Option<Box<dyn Summarize>> {
             Some(Box::new(javascript::JavaScript))
         }
         "gha" => Some(Box::new(gha::GithubActions)),
+        // `.json` claims the file whatever its content, and `jsonl`/`ndjson`
+        // name their shape outright. A `.json` that does not parse is exactly
+        // the case `metadata.valid_json` exists for: it is reported as a file
+        // with a syntax error, never as a file we declined to read.
+        "json" | "jsonl" | "ndjson" => Some(Box::new(json::Json)),
         _ => None,
     }
 }
@@ -193,6 +199,9 @@ pub fn detect_by_path(path: &Path) -> Option<Box<dyn Summarize>> {
         // finds these files; `detect` sniffs content first (see
         // `detect_by_content`), and `detect_by_path` is only the walk filter.
         "log" | "out" | "txt" => Some(Box::new(ci::CiLog)),
+        // Listed here as well as in `detect_by_exact_path` so a directory walk
+        // keeps `.json` files instead of dropping them for having no summarizer.
+        "json" | "jsonl" | "ndjson" => Some(Box::new(json::Json)),
         "gha" => Some(Box::new(gha::GithubActions)),
         _ => None,
     }
@@ -285,6 +294,14 @@ pub fn detect_by_content(source: &Source) -> Option<Box<dyn Summarize>> {
         .count();
     if timestamped >= 3 {
         return Some(Box::new(ci::CiLog));
+    }
+
+    // An extension-less or misnamed JSON file, decided by a real parse rather
+    // than a guess. Checked before Markdown because a JSON document full of `#`
+    // would otherwise be claimed as a document of headings, and checked after
+    // the log rules because a log is the commoner thing to find unnamed.
+    if json::looks_like_json(source) {
+        return Some(Box::new(json::Json));
     }
 
     if looks_like_markdown(head) {
