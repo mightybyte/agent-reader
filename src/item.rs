@@ -57,6 +57,18 @@ pub enum ItemKind {
     Export,
     /// An ambient `declare …` statement.
     Declare,
+    // Diff / patch
+    /// One file's changes: a `diff --git` section, or a bare `--- `/`+++ `
+    /// pair.
+    File,
+    /// An `@@ … @@` block.
+    Hunk,
+    /// `rename from` / `rename to`, or `copy from` / `copy to`.
+    Rename,
+    /// `old mode` / `new mode`, `new file mode`, `deleted file mode`.
+    ModeChange,
+    /// A binary file's diff, which has no hunks by definition.
+    Binary,
     // CI / build logs
     Section,
     Error,
@@ -108,6 +120,11 @@ impl ItemKind {
         ItemKind::Namespace,
         ItemKind::Export,
         ItemKind::Declare,
+        ItemKind::File,
+        ItemKind::Hunk,
+        ItemKind::Rename,
+        ItemKind::ModeChange,
+        ItemKind::Binary,
         ItemKind::Section,
         ItemKind::Error,
         ItemKind::Warning,
@@ -148,6 +165,11 @@ impl ItemKind {
             ItemKind::Namespace => "namespace",
             ItemKind::Export => "export",
             ItemKind::Declare => "declare",
+            ItemKind::File => "file",
+            ItemKind::Hunk => "hunk",
+            ItemKind::Rename => "rename",
+            ItemKind::ModeChange => "mode",
+            ItemKind::Binary => "binary",
             ItemKind::Section => "section",
             ItemKind::Error => "error",
             ItemKind::Warning => "warning",
@@ -200,6 +222,14 @@ impl ItemKind {
             ItemKind::Declare => 19,
             ItemKind::Method => 20,
             ItemKind::Variable => 28,
+            // A diff is its own structure: which files changed, then how much
+            // changed in each. Ranked above the declaration kinds because the
+            // file list is the diff's table of contents.
+            ItemKind::File => 5,
+            ItemKind::Hunk => 6,
+            ItemKind::Rename => 7,
+            ItemKind::ModeChange => 8,
+            ItemKind::Binary => 9,
             ItemKind::Heading => 30,
             ItemKind::Unknown => 40,
         }
