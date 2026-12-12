@@ -164,6 +164,15 @@ impl Mask {
     pub fn javascript(text: &str, jsx: bool) -> Mask {
         javascript_mask(text, jsx)
     }
+
+    /// Mask for Nix: `#` line comments, `/* */` block comments, `"…"` strings
+    /// and `''…''` multi-line strings.
+    ///
+    /// `''…''` is the reason Nix needs its own masker rather than reusing the
+    /// JavaScript one; see [`nix_mask`].
+    pub fn nix(text: &str) -> Mask {
+        nix_mask(text)
+    }
 }
 
 fn blank(out: &mut [u8], start: usize, end: usize) {
@@ -818,6 +827,214 @@ fn unblank(out: &mut [u8], src: &[u8], start: usize, end: usize) {
         out[lo..hi].copy_from_slice(&src[lo..hi]);
     }
 }
+
+// ---- Nix masking ----
+
+/// One frame of the Nix masker's state stack.
+///
+/// A single scan position is not enough for Nix for the same reason it is not
+/// enough for JavaScript: a `${…}` inside a string is code, and that code may
+/// contain another string. The stack is what keeps the two apart.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum NixFrame {
+    /// Ordinary code. `depth` counts `{`/`}` so an interpolation frame opened by
+    /// `${` knows which `}` returns to the string.
+    Code { depth: u32 },
+    /// Inside a `"…"` string. `open` is the offset of the opening quote, for the
+    /// recorded literal span.
+    Double { open: usize },
+    /// Inside a `''…''` indented string. `open` is the offset of the first `'`.
+    Indented { open: usize },
+}
+
+/// Mask Nix comments and string literals.
+///
+/// ## The Nix-specific trap
+///
+/// `''…''` is not delimited by its own characters the way it looks. Inside it:
+///
+/// | sequence | meaning |
+/// | --- | --- |
+/// | `''${` | an **escaped** `${` — literal text, not an interpolation |
+/// | `'''` | an escaped `'` |
+/// | `''\X` | an escape for any other character `X` |
+/// | `''` + anything else | the end of the string |
+///
+/// A scanner that treats `''` as a plain delimiter therefore ends the string at
+/// the first escaped quote and then reads the rest of the string's contents as
+/// Nix code. That is not hypothetical: an `installPhase = ''…''` is shell
+/// script, so every `#` in it is shell content, and reading it as a Nix line
+/// comment blanks whatever follows — or, with the roles reversed, a shell
+/// `foo = bar` inside the string becomes an attribute. Half the `.nix` files in
+/// a real corpus contain one of these.
+///
+/// `"…"` needs the same treatment for a less exotic reason: `${…}` inside it is
+/// an arbitrary Nix expression, which may itself contain a `"` that a naive
+/// scan would take for the closing quote.
+///
+/// Recorded literals are the *outermost* strings only, so they never overlap:
+/// the summarizer reads a quoted attribute name back through them.
+fn nix_mask(text: &str) -> Mask {
+    let src = text.as_bytes();
+    let n = src.len();
+    let mut out = src.to_vec();
+    let mut literals: Vec<Span> = Vec::new();
+    let mut stack: Vec<NixFrame> = vec![NixFrame::Code { depth: 0 }];
+    let mut i = 0usize;
+
+    while i < n {
+        match *stack.last().unwrap() {
+            NixFrame::Code { depth } => match src[i] {
+                b'#' => {
+                    let start = i;
+                    while i < n && src[i] != b'\n' {
+                        i += 1;
+                    }
+                    blank(&mut out, start, i);
+                }
+                b'/' if i + 1 < n && src[i + 1] == b'*' => {
+                    // Nix block comments do not nest.
+                    let start = i;
+                    i += 2;
+                    while i < n && !(src[i] == b'*' && i + 1 < n && src[i + 1] == b'/') {
+                        i += 1;
+                    }
+                    i = (i + 2).min(n);
+                    blank(&mut out, start, i);
+                }
+                b'"' => {
+                    let open = i;
+                    blank(&mut out, i, i + 1);
+                    i += 1;
+                    stack.push(NixFrame::Double { open });
+                }
+                b'\'' if i + 1 < n && src[i + 1] == b'\'' => {
+                    let open = i;
+                    blank(&mut out, i, i + 2);
+                    i += 2;
+                    stack.push(NixFrame::Indented { open });
+                }
+                b'{' => {
+                    if let Some(NixFrame::Code { depth }) = stack.last_mut() {
+                        *depth += 1;
+                    }
+                    i += 1;
+                }
+                b'}' => {
+                    // A `}` at interpolation depth zero closes the interpolation
+                    // and hands control back to the string it started in. A `}`
+                    // in the file's own code has no frame to return to and is
+                    // left as text.
+                    if depth > 0 {
+                        if let Some(NixFrame::Code { depth }) = stack.last_mut() {
+                            *depth -= 1;
+                        }
+                        i += 1;
+                    } else if stack.len() > 1 {
+                        // The `}` stays in the masked text, balancing the `{`
+                        // that ended the string's text; see the `$` case in
+                        // the string frames.
+                        i += 1;
+                        stack.pop();
+                    } else {
+                        i += 1;
+                    }
+                }
+                _ => i += 1,
+            },
+
+            NixFrame::Double { open } => match src[i] {
+                b'\\' => {
+                    let end = (i + 2).min(n);
+                    blank(&mut out, i, end);
+                    i = end;
+                }
+                b'"' => {
+                    blank(&mut out, i, i + 1);
+                    i += 1;
+                    stack.pop();
+                    if !inside_enclosing_string(&stack) {
+                        literals.push(Span::new(open, i));
+                    }
+                }
+                b'$' if i + 1 < n && src[i + 1] == b'{' => {
+                    // Only the `$` is blanked; the `{` and its matching `}`
+                    // stay in the masked text. A bracket-depth scan then sees
+                    // the interpolation as a balanced pair, so a `;` inside
+                    // `"${ let a = 1; in a }"` cannot look like the end of the
+                    // attribute the string belongs to.
+                    blank(&mut out, i, i + 1);
+                    i += 2;
+                    stack.push(NixFrame::Code { depth: 0 });
+                }
+                _ => {
+                    blank(&mut out, i, i + 1);
+                    i += 1;
+                }
+            },
+
+            NixFrame::Indented { open } => {
+                // The three escapes, checked longest-first, then the terminator.
+                // Order is the whole point: `''` is a prefix of every one of
+                // them, so testing it first is exactly the bug this function
+                // exists to avoid.
+                if src[i] == b'\'' && i + 1 < n && src[i + 1] == b'\'' {
+                    let third = src.get(i + 2).copied();
+                    let skip = match third {
+                        // `''${` — an escaped `${`, still string content.
+                        Some(b'$') if src.get(i + 3) == Some(&b'{') => 4,
+                        // `'''` — an escaped quote.
+                        Some(b'\'') => 3,
+                        // `''\X` — an escape for any other character.
+                        Some(b'\\') => 4,
+                        // Anything else, including end of file: the terminator.
+                        _ => {
+                            blank(&mut out, i, (i + 2).min(n));
+                            i = (i + 2).min(n);
+                            stack.pop();
+                            if !inside_enclosing_string(&stack) {
+                                literals.push(Span::new(open, i));
+                            }
+                            continue;
+                        }
+                    };
+                    let end = (i + skip).min(n);
+                    blank(&mut out, i, end);
+                    i = end;
+                } else if src[i] == b'$' && i + 1 < n && src[i + 1] == b'{' {
+                    // As in a `"…"` string: the braces stay for bracket depth.
+                    blank(&mut out, i, i + 1);
+                    i += 2;
+                    stack.push(NixFrame::Code { depth: 0 });
+                } else {
+                    blank(&mut out, i, i + 1);
+                    i += 1;
+                }
+            }
+        }
+    }
+
+    literals.sort();
+    Mask {
+        masked: String::from_utf8(out)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+        pragmas: Vec::new(),
+        literals,
+    }
+}
+
+/// Is the string being closed nested inside another string's interpolation?
+///
+/// If it is, its span is interior to an outer literal and is not recorded:
+/// overlapping literal spans would make "the first literal starting after `p`"
+/// ambiguous, which is how a summarizer reads a quoted attribute name back.
+fn inside_enclosing_string(stack: &[NixFrame]) -> bool {
+    stack
+        .iter()
+        .any(|f| matches!(f, NixFrame::Double { .. } | NixFrame::Indented { .. }))
+}
+
+// ---- Nix ----
 
 #[cfg(test)]
 mod tests {

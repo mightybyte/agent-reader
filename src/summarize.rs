@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::item::ItemKind;
-use crate::lang::{ci, gha, haskell, javascript, markdown, text};
+use crate::lang::{ci, gha, haskell, javascript, markdown, nix, text};
 use crate::source::Source;
 use crate::Summary;
 
@@ -121,6 +121,7 @@ pub fn all() -> Vec<Box<dyn Summarize>> {
         Box::new(gha::GithubActions),
         Box::new(ci::CiLog),
         Box::new(javascript::JavaScript),
+        Box::new(nix::Nix),
         Box::new(markdown::Markdown),
         Box::new(text::Text),
     ]
@@ -170,6 +171,7 @@ fn detect_by_exact_path(path: &Path) -> Option<Box<dyn Summarize>> {
         "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts" => {
             Some(Box::new(javascript::JavaScript))
         }
+        "nix" => Some(Box::new(nix::Nix)),
         "gha" => Some(Box::new(gha::GithubActions)),
         _ => None,
     }
@@ -193,6 +195,7 @@ pub fn detect_by_path(path: &Path) -> Option<Box<dyn Summarize>> {
         // finds these files; `detect` sniffs content first (see
         // `detect_by_content`), and `detect_by_path` is only the walk filter.
         "log" | "out" | "txt" => Some(Box::new(ci::CiLog)),
+        "nix" => Some(Box::new(nix::Nix)),
         "gha" => Some(Box::new(gha::GithubActions)),
         _ => None,
     }

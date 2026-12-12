@@ -1,0 +1,1191 @@
+//! Nix source summarizer.
+//!
+//! Reports the attributes of a Nix expression's outermost attribute set: one
+//! item per `name = value;`, with `let` bindings nested inside the attribute
+//! that owns them, `inherit` runs grouped and `import ./x.nix` reported as an
+//! include.
+//!
+//! ## Why the `text` fallback cannot do this
+//!
+//! The fallback's model is "a declaration starts at column 0". Nix has no
+//! column-0 declarations at all: a file is one expression, and every attribute
+//! is indented inside it. Measured over a real corpus, **zero** files have a
+//! usable column-0 attribute, so the fallback segments on incidental blank
+//! lines *inside* attribute values — a `let` block, an `installPhase` script —
+//! and reports fragments of a value as if they were declarations.
+//!
+//! So this walks the attribute sets themselves. The "shallowest attribute
+//! indent" from §5 of `docs/roadmap.md` is realised as the outermost attribute
+//! set, which is the same set of attributes by a signal that does not depend on
+//! indentation width: two siblings written at different indents
+//! (`{ a = 1;\n    b = 2; }`) are siblings either way.
+//!
+//! ## What it reports
+//!
+//! | shape | item |
+//! | --- | --- |
+//! | `description = "…";` | one `attr`, labelled `description` |
+//! | `inputs.nixpkgs.url = "…";` | one `attr`, labelled `inputs.nixpkgs.url` |
+//! | `outputs = { self }: let … in { … };` | `attr` `outputs`, with its `let` bindings and the attributes of its result set nested inside |
+//! | `inherit a b;` | `inherit`, consecutive lines grouped into one item |
+//! | `import ./x.nix` | `import`, labelled `./x.nix` |
+//! | `{ config, pkgs, ... }:` at the head of the file | a `signature`, folded into the item that follows |
+//!
+//! A **bare** attrset value is not descended into. `nixConfig = { ... }` and
+//! `services.nginx = { ... }` are data structures: their leaves are values, not
+//! declarations, and descending would turn a 30-line module into 60 items and
+//! spend the reader's whole item budget on a config tree. A value that is a
+//! function or a `let` expression is different — the attrset it produces is a
+//! definition's result, which is exactly where a flake's `packages` and
+//! `devShells` live.
+//!
+//! ## Masking
+//!
+//! [`Mask::nix`] blanks `#` and `/* */` comments and both string forms. The
+//! `''…''` form is the Nix-specific trap and the reason this crate has a second
+//! masker: see [`Mask::nix`] for the three escapes that make `''` not a plain
+//! delimiter.
+
+use crate::item::{Item, ItemKind};
+use crate::scan::{collapse, truncate, Mask};
+use crate::source::{Source, Span};
+use crate::summarize::{Summarize, SummaryOptions};
+use crate::Summary;
+
+pub struct Nix;
+
+/// A declaration before its span is finalised.
+struct Decl {
+    kind: ItemKind,
+    label: String,
+    span: Span,
+    depth: u16,
+    extras: Vec<(&'static str, String)>,
+}
+
+impl Decl {
+    fn new(kind: ItemKind, label: impl Into<String>, span: Span, depth: u16) -> Decl {
+        Decl {
+            kind,
+            label: label.into(),
+            span,
+            depth,
+            extras: Vec::new(),
+        }
+    }
+
+    fn extra(mut self, key: &'static str, value: impl Into<String>) -> Decl {
+        self.extras.push((key, value.into()));
+        self
+    }
+}
+
+impl Summarize for Nix {
+    fn name(&self) -> &'static str {
+        "nix"
+    }
+
+    fn summarize(&self, source: &Source, opts: &SummaryOptions) -> Summary {
+        let mask = Mask::nix(source.text());
+        let ctx = Ctx {
+            source,
+            mask: &mask,
+            mb: mask.masked().as_bytes(),
+        };
+
+        let decls = ctx.file_decls();
+        let mut counts = (0usize, 0usize, 0usize, 0usize);
+        let mut items: Vec<Item> = Vec::new();
+        for decl in decls {
+            match decl.kind {
+                ItemKind::Attr => counts.0 += 1,
+                ItemKind::LetBinding => counts.1 += 1,
+                ItemKind::Inherit => counts.2 += 1,
+                ItemKind::Import => counts.3 += 1,
+                _ => {}
+            }
+            // `--no-noise` drops the two low-signal kinds: what a file pulls in
+            // and what it inherits are setup, not structure. Same contract as
+            // the Haskell and JavaScript summarizers' import sections.
+            if matches!(decl.kind, ItemKind::Import | ItemKind::Inherit) && !opts.include_noise {
+                continue;
+            }
+            if !opts.wants_kind(decl.kind) {
+                continue;
+            }
+            let mut item = Item::new(decl.kind, decl.label, decl.span)
+                .with_depth(decl.depth)
+                .with_extra("bytes", decl.span.len().to_string());
+            for (k, v) in decl.extras {
+                item = item.with_extra(k, v);
+            }
+            item.anchor(source);
+            items.push(item);
+        }
+
+        let mut summary = Summary::new(source, self.name(), items)
+            .with_metadata("language", "nix")
+            .with_metadata("attributes", counts.0.to_string());
+        for (key, n) in [
+            ("let_bindings", counts.1),
+            ("inherits", counts.2),
+            ("includes", counts.3),
+        ] {
+            if n > 0 {
+                summary = summary.with_metadata(key, n.to_string());
+            }
+        }
+        if summary.items.is_empty() {
+            summary = summary.with_metadata("empty", "true");
+        }
+        summary
+    }
+}
+
+/// The source, its mask, and the masked bytes — the three things every scan
+/// below reads.
+struct Ctx<'a> {
+    source: &'a Source,
+    mask: &'a Mask,
+    mb: &'a [u8],
+}
+
+impl Ctx<'_> {
+    // ---- the file's expression ----
+
+    /// Every declaration in the file, in file order.
+    fn file_decls(&self) -> Vec<Decl> {
+        let mb = self.mb;
+        let end = mb.len();
+        let mut out: Vec<Decl> = Vec::new();
+
+        let mut i = skip_ws(mb, 0, end);
+
+        // The file-level argument set: `{ config, pkgs, ... }:` or `pkgs:`.
+        let sig = match self.lambda_prefix(i, end) {
+            Some(after) => {
+                let span = Span::new(line_start(mb, i), after);
+                i = skip_ws(mb, after, end);
+                Some(span)
+            }
+            None => None,
+        };
+
+        // `let … in <expr>` at the top level: the bindings are declarations a
+        // reader navigates by name and there is no attribute to own them.
+        if word_at(mb, i) == b"let" {
+            i = self.let_block(i, 0, end, &mut out);
+        }
+        if word_at(mb, i) == b"rec" {
+            i = skip_ws(mb, i + 3, end);
+        }
+        if mb.get(i) == Some(&b'{') {
+            if let Some(close) = matching(mb, i, b'{', b'}', end) {
+                self.parse_entries(i, close, 0, &mut out);
+            }
+        }
+
+        // Fold the argument set into the item that follows it, the way the
+        // Haskell summarizer folds a type signature into its definition: the
+        // span covers both, so a reader sees the signature and the body it
+        // annotates, and the signature never becomes an item of its own that
+        // pushes real structure down the list.
+        if let Some(sig) = sig {
+            match out.first_mut() {
+                Some(first) => {
+                    first.span = first.span.merge(sig);
+                    first.extras.push(("signature", "true".to_owned()));
+                }
+                None => {
+                    let label = self.signature_label(sig);
+                    out.push(Decl::new(ItemKind::Signature, label, sig, 0));
+                }
+            }
+        }
+
+        out.extend(self.includes());
+        out.sort_by_key(|d| (d.span.start, d.span.end));
+        merge_inherits(out)
+    }
+
+    /// The label for a standalone argument set: its parameter names.
+    ///
+    /// `{ config, pkgs, ... }:` reads as `config, pkgs, ...` — what the label is
+    /// for. Only reached when the file has no attribute to fold the signature
+    /// into, since a folded one keeps the label of the item it describes.
+    fn signature_label(&self, sig: Span) -> String {
+        let text = self.source.slice(sig);
+        let inner = match (text.find('{'), text.find('}')) {
+            (Some(open), Some(close)) if close > open => &text[open + 1..close],
+            _ => text.trim_end_matches(':'),
+        };
+        let names: Vec<&str> = inner
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "...")
+            .collect();
+        if names.is_empty() {
+            truncate(&collapse(text), 80)
+        } else {
+            truncate(&names.join(", "), 80)
+        }
+    }
+
+    // ---- attribute sets ----
+
+    /// Report the entries of the attribute set `[open, close]`.
+    fn parse_entries(&self, open: usize, close: usize, depth: u16, out: &mut Vec<Decl>) {
+        let mb = self.mb;
+        let mut i = open + 1;
+        while i < close {
+            i = self.skip_gap(i, close);
+            if i >= close {
+                break;
+            }
+            if mb[i] == b';' {
+                i += 1;
+                continue;
+            }
+
+            if word_at(mb, i) == b"inherit" {
+                let semi = find_semi(mb, i, close).unwrap_or(close);
+                let span = Span::new(line_start(mb, i), end_of_line(mb, semi + 1, mb.len()));
+                let label = self.inherit_label(i + 7, semi);
+                out.push(Decl::new(ItemKind::Inherit, label, span, depth));
+                i = semi + 1;
+                continue;
+            }
+
+            let Some((label, after_name, segments)) = self.attr_path(i, close) else {
+                // Not an attribute name. Skip the entry rather than spinning:
+                // an unterminated or malformed set must not hang the scan.
+                i = find_semi(mb, i, close).map(|s| s + 1).unwrap_or(close);
+                continue;
+            };
+            let eq = skip_ws(mb, after_name, close);
+            if mb.get(eq) != Some(&b'=') {
+                i = find_semi(mb, eq, close).map(|s| s + 1).unwrap_or(close);
+                continue;
+            }
+
+            let value_start = eq + 1;
+            let semi = self.value_end(value_start, close);
+            let span = Span::new(line_start(mb, i), end_of_line(mb, semi + 1, mb.len()));
+            out.push(
+                Decl::new(ItemKind::Attr, truncate(&label, 120), span, depth)
+                    .extra("path", segments.join(".")),
+            );
+            self.descend(value_start, semi, depth + 1, out);
+            i = semi + 1;
+        }
+    }
+
+    /// Report the `let` bindings and result attributes inside an attribute's
+    /// value.
+    ///
+    /// A bare attrset value is left whole; see the module documentation for why.
+    fn descend(&self, start: usize, end: usize, depth: u16, out: &mut Vec<Decl>) {
+        if self.is_bare_attrset(start, end) {
+            return;
+        }
+        let mb = self.mb;
+        let mut i = start;
+        while i < end {
+            if let Some(span) = self.literal_at(i) {
+                i = span.end.max(i + 1);
+                continue;
+            }
+            match mb[i] {
+                // Parentheses are transparent: `eachDefaultSystem (system: …)`
+                // hides the whole body of a flake's `outputs` behind one, and
+                // that body is what a reader opens next.
+                b'(' | b'[' => i += 1,
+                b'{' => {
+                    let Some(close) = matching(mb, i, b'{', b'}', end) else {
+                        return;
+                    };
+                    // `{ self, … }:` is an argument set, so what it produces is
+                    // still to come.
+                    if !followed_by_colon(mb, close + 1, end) {
+                        self.parse_entries(i, close, depth, out);
+                    }
+                    i = close + 1;
+                }
+                _ if is_ident_start(mb[i]) => {
+                    let (word, after) = self.ident(i, end).expect("ident start");
+                    if word == "let" {
+                        i = self.let_block(i, depth, end, out);
+                    } else {
+                        i = after;
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+    }
+
+    /// Is `[start, end)` exactly one attribute set literal?
+    ///
+    /// `{ … }` and `rec { … }` are; `{ … }:` is a function's argument set, and
+    /// anything with a `//` merge, an application or a `let` in front is a
+    /// computed value whose result is worth descending into.
+    fn is_bare_attrset(&self, start: usize, end: usize) -> bool {
+        let mb = self.mb;
+        let mut a = skip_ws(mb, start, end);
+        if word_at(mb, a) == b"rec" {
+            a = skip_ws(mb, a + 3, end);
+        }
+        let mut b = end;
+        while b > a && mb[b - 1].is_ascii_whitespace() {
+            b -= 1;
+        }
+        if mb.get(a) != Some(&b'{') {
+            return false;
+        }
+        match matching(mb, a, b'{', b'}', end) {
+            // The closing brace is also the last byte, so the value is the set
+            // and nothing else. `}:` would mean a function, not a set.
+            Some(close) => close + 1 == b,
+            None => false,
+        }
+    }
+
+    /// Report the bindings of the `let` at `at`, returning the offset just after
+    /// the `in` that closes it.
+    fn let_block(&self, at: usize, depth: u16, limit: usize, out: &mut Vec<Decl>) -> usize {
+        let mb = self.mb;
+        let mut i = at + 3;
+        loop {
+            i = self.skip_gap(i, limit);
+            if i >= limit {
+                return limit;
+            }
+            if word_at(mb, i) == b"in" {
+                return skip_ws(mb, i + 2, limit);
+            }
+            if mb[i] == b';' {
+                i += 1;
+                continue;
+            }
+            let Some((label, after_name, segments)) = self.attr_path(i, limit) else {
+                return limit;
+            };
+            let eq = skip_ws(mb, after_name, limit);
+            if mb.get(eq) != Some(&b'=') {
+                return limit;
+            }
+            let value_start = eq + 1;
+            let semi = self.value_end(value_start, limit);
+            let span = Span::new(line_start(mb, i), end_of_line(mb, semi + 1, mb.len()));
+            out.push(
+                Decl::new(ItemKind::LetBinding, truncate(&label, 120), span, depth)
+                    .extra("path", segments.join(".")),
+            );
+            self.descend(value_start, semi, depth + 1, out);
+            i = semi + 1;
+        }
+    }
+
+    /// The label for an `inherit` run: the names it brings into scope.
+    fn inherit_label(&self, start: usize, end: usize) -> String {
+        let mb = self.mb;
+        let mut names: Vec<String> = Vec::new();
+        let mut i = start;
+        while i < end {
+            // `inherit (some.expr) a b;` — the parenthesised source expression
+            // names no attribute, so it is skipped whole.
+            i = skip_ws(mb, i, end);
+            if mb.get(i) == Some(&b'(') {
+                i = matching(mb, i, b'(', b')', end).map(|c| c + 1).unwrap_or(end);
+                continue;
+            }
+            if let Some(span) = self.literal_at(i) {
+                names.push(self.literal_text(span));
+                i = span.end;
+                continue;
+            }
+            match self.ident(i, end) {
+                Some((name, after)) => {
+                    names.push(name);
+                    i = after;
+                }
+                None => i += 1,
+            }
+        }
+        if names.is_empty() {
+            "inherit".to_owned()
+        } else {
+            truncate(&names.join(", "), 120)
+        }
+    }
+
+    // ---- includes ----
+
+    /// Every `import ./x.nix` in the file, one item per line.
+    ///
+    /// Per *line* rather than per occurrence because two includes can share a
+    /// line (`[ (import ./a.nix) (import ./b.nix) ]`), and item spans must cover
+    /// their last line to the end — two such spans would partially overlap,
+    /// which `Summary` forbids. Grouping them keeps the pair addressable as one
+    /// region instead of inventing an overlap.
+    fn includes(&self) -> Vec<Decl> {
+        let mb = self.mb;
+        let end = mb.len();
+        let mut out: Vec<Decl> = Vec::new();
+        // The line the last include was on. Two includes on one line must merge:
+        // their spans both run to the end of that line, so separate items would
+        // overlap partially.
+        let mut pending_line: Option<usize> = None;
+        let mut i = 0;
+        while i < end {
+            if is_ident_start(mb[i]) && !(i > 0 && is_ident_byte(mb[i - 1])) {
+                let (word, after) = self.ident(i, end).expect("ident start");
+                if word == "import" {
+                    let label = self
+                        .include_label(after, end)
+                        .unwrap_or_else(|| "<import>".to_owned());
+                    let lb = line_begin(mb, i);
+                    let le = end_of_line(mb, i, end);
+                    match out.last_mut() {
+                        Some(prev) if pending_line == Some(lb) => {
+                            let joined = format!("{}, {}", prev.label, label);
+                            prev.label = truncate(&joined, 120);
+                            prev.span.end = prev.span.end.max(le);
+                        }
+                        // The span starts at the `import` keyword rather than at
+                        // the line's first byte: `x = import ./c.nix;` already
+                        // has an item covering that line, and two items with the
+                        // same span say less than one nested inside the other.
+                        _ => out.push(Decl::new(
+                            ItemKind::Import,
+                            label,
+                            Span::new(i, le),
+                            0,
+                        )),
+                    }
+                    pending_line = Some(lb);
+                }
+                i = after;
+                continue;
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// The path an `import` names, if it names one directly.
+    ///
+    /// Three forms, and all three are common: a search path (`<nixpkgs>`), a
+    /// quoted string (`"./cfg.nix"`), and a Nix *path literal* (`./x.nix`).
+    /// The last one is not a string, so the mask records no literal span for it
+    /// and it has to be read as a bare token.
+    fn include_label(&self, from: usize, end: usize) -> Option<String> {
+        // `import (./x.nix)`, `import (pkgs.callPackage ./x.nix {})` and
+        // `import ./x.nix` are all the same include; only the first token
+        // inside any wrapping parentheses can be the path.
+        let mut i = skip_ws(self.mb, from, end);
+        while self.mb.get(i) == Some(&b'(') {
+            i = skip_ws(self.mb, i + 1, end);
+        }
+        if let Some(span) = self.literal_at(i) {
+            return Some(self.literal_text(span));
+        }
+        // A search path: `import <nixpkgs>`.
+        if self.mb.get(i) == Some(&b'<') {
+            let close = self.mb[i..end].iter().position(|&b| b == b'>')? + i;
+            return Some(truncate(self.source.slice(Span::new(i, close + 1)).trim(), 100));
+        }
+        // A path literal. Ends at whitespace or at anything that cannot be part
+        // of a path, so `[ ./a.nix ./b.nix ]` yields one path per token.
+        if matches!(self.mb.get(i), Some(b'.') | Some(b'/')) {
+            let mut j = i;
+            while j < end && self.mb[j].is_ascii() && !matches!(
+                self.mb[j],
+                b' ' | b'\t' | b'\n' | b'\r' | b';' | b')' | b']' | b'}' | b',' | b'(' | b'['
+                    | b'{' | b'"' | b'\''
+            ) {
+                j += 1;
+            }
+            if j > i {
+                let raw = self.source.slice(Span::new(i, j));
+                if raw.contains('.') && raw != "." {
+                    return Some(truncate(raw, 100));
+                }
+            }
+        }
+        None
+    }
+
+    // ---- names ----
+
+    /// An attribute path, flattened into a dotted label.
+    ///
+    /// Nix writes `inputs.nixpkgs.url = …` as one attribute with a path, not as
+    /// three nested sets, so the label is the path the file actually wrote:
+    /// `inputs.nixpkgs.url` is what a reader types to select it.
+    fn attr_path(&self, i: usize, limit: usize) -> Option<(String, usize, Vec<String>)> {
+        let mut p = self.skip_gap(i, limit);
+        let mut segments: Vec<String> = Vec::new();
+        loop {
+            let (segment, after) = self.attr_segment(p, limit)?;
+            segments.push(segment);
+            p = self.skip_gap(after, limit);
+            if self.mb.get(p) == Some(&b'.') {
+                p = self.skip_gap(p + 1, limit);
+                continue;
+            }
+            break;
+        }
+        Some((segments.join("."), p, segments))
+    }
+
+    /// One path segment: an identifier, a quoted name, or `${…}`.
+    fn attr_segment(&self, p: usize, limit: usize) -> Option<(String, usize)> {
+        // A quoted name was blanked by the mask, so the only trace of it is the
+        // recorded literal span. Reading it back from the source is what keeps
+        // `"a.com" = { … }` labelled `a.com` instead of unnamed.
+        if let Some(span) = self.literal_at(p) {
+            if span.end <= limit {
+                return Some((self.literal_text(span), span.end));
+            }
+        }
+        match self.mb.get(p).copied() {
+            Some(b) if is_ident_start(b) => self.ident(p, limit),
+            // A dynamic name: `${…}`. The `$` is ordinary text in code, and the
+            // braces stay in the masked text because bracket depth needs them.
+            Some(b'$') if self.mb.get(p + 1) == Some(&b'{') => {
+                let open = p + 1;
+                let close = matching(self.mb, open, b'{', b'}', limit)?;
+                let inner = collapse(self.source.slice(Span::new(open, close + 1)));
+                Some((truncate(&format!("${inner}"), 100), close + 1))
+            }
+            Some(b'{') => {
+                let close = matching(self.mb, p, b'{', b'}', limit)?;
+                let inner = collapse(self.source.slice(Span::new(p, close + 1)));
+                Some((truncate(&format!("${inner}"), 100), close + 1))
+            }
+            _ => None,
+        }
+    }
+
+    fn ident(&self, i: usize, end: usize) -> Option<(String, usize)> {
+        if i >= end || !is_ident_start(self.mb[i]) {
+            return None;
+        }
+        let mut j = i;
+        while j < end && is_ident_byte(self.mb[j]) {
+            j += 1;
+        }
+        Some((
+            String::from_utf8_lossy(&self.mb[i..j]).into_owned(),
+            j,
+        ))
+    }
+
+    /// A string literal without its delimiters.
+    fn literal_text(&self, span: Span) -> String {
+        let raw = self.source.slice(span);
+        let t = raw.trim();
+        let t = t
+            .strip_prefix("''")
+            .and_then(|s| s.strip_suffix("''"))
+            .or_else(|| {
+                t.strip_prefix('"')
+                    .and_then(|s| s.strip_suffix('"'))
+            })
+            .unwrap_or(t);
+        truncate(&collapse(t), 100)
+    }
+
+    // ---- scanning ----
+
+    /// The literal starting at exactly `i`, if there is one.
+    fn literal_at(&self, i: usize) -> Option<Span> {
+        self.mask
+            .literals()
+            .binary_search_by_key(&i, |s| s.start)
+            .ok()
+            .map(|idx| self.mask.literals()[idx])
+    }
+
+    /// Advance over whitespace, stopping at a string literal.
+    ///
+    /// `skip_ws` alone would walk straight through a quoted attribute name: the
+    /// mask blanked it, so all that is left at its offset is spaces. Stopping at
+    /// recorded literal starts is what makes `"a.com" = …` parseable at all.
+    fn skip_gap(&self, i: usize, limit: usize) -> usize {
+        let mut j = i;
+        loop {
+            if j >= limit {
+                return limit;
+            }
+            if self.literal_at(j).is_some() {
+                return j;
+            }
+            if !self.mb[j].is_ascii_whitespace() {
+                return j;
+            }
+            j += 1;
+        }
+    }
+
+    /// Does a function's argument set start at `i`? Returns the offset after its
+    /// `:`.
+    ///
+    /// Covers `{ a, b }:`, `{ a }@args:`, `args@{ a }:`, `x:` and
+    /// `x@{ a }@args:`-style prefixes. Anything else — `let`, `rec`, `if`,
+    /// `with` — is a keyword and never a parameter.
+    fn lambda_prefix(&self, i: usize, end: usize) -> Option<usize> {
+        let mb = self.mb;
+        if mb.get(i) == Some(&b'{') {
+            let close = matching(mb, i, b'{', b'}', end)?;
+            let mut q = skip_ws(mb, close + 1, end);
+            if mb.get(q) == Some(&b'@') {
+                let (_, after) = self.ident(q + 1, end)?;
+                q = skip_ws(mb, after, end);
+            }
+            return (mb.get(q) == Some(&b':')).then_some(q + 1);
+        }
+        let (name, after) = self.ident(i, end)?;
+        if matches!(
+            name.as_str(),
+            "let" | "in" | "rec" | "if" | "then" | "else" | "with" | "assert" | "inherit" | "or"
+        ) {
+            return None;
+        }
+        let mut q = skip_ws(mb, after, end);
+        if mb.get(q) == Some(&b'@') {
+            let open = skip_ws(mb, q + 1, end);
+            let close = matching(mb, open, b'{', b'}', end)?;
+            q = skip_ws(mb, close + 1, end);
+        }
+        (mb.get(q) == Some(&b':')).then_some(q + 1)
+    }
+
+    /// Offset of the `;` that ends the expression starting at `start`.
+    ///
+    /// A `;` at bracket depth zero is *not* enough: `let` bindings and
+    /// `with`/`assert` bodies end on one too. `outputs = { }: let a = 1; in a;`
+    /// has two inner semicolons before its own, so the scan tracks the `let`s
+    /// waiting for an `in` and the `with`/`assert`s waiting for their body. Both
+    /// counters are per-bracket-level in principle; only depth zero is consulted,
+    /// so a `let` inside a `[ … ]` costs a counter increment and nothing else.
+    fn value_end(&self, start: usize, limit: usize) -> usize {
+        let mb = self.mb;
+        let mut i = start;
+        let mut depth: i32 = 0;
+        let mut lets: i32 = 0;
+        let mut pending_body: i32 = 0;
+        while i < limit {
+            match mb[i] {
+                b'(' | b'[' | b'{' => {
+                    depth += 1;
+                    i += 1;
+                }
+                b')' | b']' => {
+                    depth -= 1;
+                    if depth < 0 {
+                        // A closer with no opener: the value ran past the set it
+                        // was written in. Stop rather than reading the rest of
+                        // the file as one attribute.
+                        return i;
+                    }
+                    i += 1;
+                }
+                b'}' => {
+                    if depth == 0 {
+                        return i;
+                    }
+                    depth -= 1;
+                    i += 1;
+                }
+                _ if is_ident_start(mb[i]) => {
+                    let (word, after) = self.ident(i, limit).expect("ident start");
+                    if depth == 0 {
+                        match word.as_str() {
+                            "let" => lets += 1,
+                            "in" => {
+                                if lets > 0 {
+                                    lets -= 1;
+                                }
+                            }
+                            "with" | "assert" => pending_body += 1,
+                            _ => {}
+                        }
+                    }
+                    i = after;
+                }
+                b';' => {
+                    if depth > 0 || lets > 0 {
+                        i += 1;
+                    } else if pending_body > 0 {
+                        pending_body -= 1;
+                        i += 1;
+                    } else {
+                        return i;
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+        limit
+    }
+}
+
+/// Collapse consecutive `inherit` runs into one item each, as the Haskell
+/// summarizer does for its import section.
+///
+/// Two adjacent `inherit` lines say the same thing a two-name one does, and one
+/// item keeps the run from spending the item budget on the least interesting
+/// lines in the file. Only runs at the same nesting depth merge, so a `let`
+/// block's inherits never absorb the surrounding set's.
+fn merge_inherits(decls: Vec<Decl>) -> Vec<Decl> {
+    let mut out: Vec<Decl> = Vec::with_capacity(decls.len());
+    let mut run: Option<Decl> = None;
+
+    fn flush(run: &mut Option<Decl>, out: &mut Vec<Decl>) {
+        if let Some(decl) = run.take() {
+            out.push(decl);
+        }
+    }
+
+    for decl in decls {
+        if decl.kind != ItemKind::Inherit {
+            flush(&mut run, &mut out);
+            out.push(decl);
+            continue;
+        }
+        match run.take() {
+            Some(mut prev) if prev.depth == decl.depth => {
+                prev.span = prev.span.merge(decl.span);
+                let joined = format!("{}, {}", prev.label, decl.label);
+                prev.label = truncate(&joined, 120);
+                run = Some(prev);
+            }
+            other => {
+                if let Some(prev) = other {
+                    out.push(prev);
+                }
+                run = Some(decl);
+            }
+        }
+    }
+    flush(&mut run, &mut out);
+    out
+}
+
+// ---- lexical helpers ----
+//
+// Deliberately local rather than shared with `lang::javascript`: the two agree
+// on what "a line" means but on nothing else, and hoisting these into `scan`
+// would touch a module this change has no business editing.
+
+fn is_ident_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_'
+}
+
+/// Nix identifiers allow `-` and `'`, so `nixpkgs-unstable` and `pkgs'` are one
+/// name. Getting this wrong splits `inputs.nixpkgs-unstable` into two segments
+/// and labels it with half a path.
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'\''
+}
+
+fn word_at(mb: &[u8], p: usize) -> &[u8] {
+    if p >= mb.len() || !is_ident_start(mb[p]) {
+        return b"";
+    }
+    let mut j = p;
+    while j < mb.len() && is_ident_byte(mb[j]) {
+        j += 1;
+    }
+    &mb[p..j]
+}
+
+fn skip_ws(mb: &[u8], mut i: usize, end: usize) -> usize {
+    while i < end && mb[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    i
+}
+
+/// Byte offset of the first byte of `i`'s line, indentation included.
+fn line_start(mb: &[u8], i: usize) -> usize {
+    let mut j = i;
+    while j > 0 && matches!(mb[j - 1], b' ' | b'\t') {
+        j -= 1;
+    }
+    if j == 0 || mb[j - 1] == b'\n' {
+        j
+    } else {
+        i
+    }
+}
+
+/// Byte offset of the first byte of `i`'s line, whatever precedes it.
+///
+/// Unlike [`line_start`], this backs up over real content too, so two items on
+/// one line report the same value — which is how [`Ctx::includes`] notices that
+/// they must merge. It is only ever used as a grouping key, never as a span
+/// start.
+fn line_begin(mb: &[u8], i: usize) -> usize {
+    let mut j = i;
+    while j > 0 && mb[j - 1] != b'\n' {
+        j -= 1;
+    }
+    j
+}
+
+/// Offset of the last content byte of the line containing `p`.
+///
+/// An item's span must cover its last line: a span that stopped at its `;` would
+/// leave the rest of the line — a trailing comment, the enclosing `}` — owned by
+/// no item, and `Item::anchor` would then be unable to close the gap.
+fn end_of_line(mb: &[u8], p: usize, end: usize) -> usize {
+    let mut j = p.min(end);
+    while j < end && mb[j] != b'\n' {
+        j += 1;
+    }
+    if j > p && j > 0 && mb[j - 1] == b'\r' {
+        j -= 1;
+    }
+    j
+}
+
+/// Offset of the bracket closing the one at `open`, counting nesting.
+fn matching(mb: &[u8], open: usize, o: u8, c: u8, end: usize) -> Option<usize> {
+    let mut depth = 0i32;
+    let mut i = open;
+    while i < end {
+        if mb[i] == o {
+            depth += 1;
+        } else if mb[i] == c {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Offset of the first `;` at bracket depth zero, or `None`.
+///
+/// Bracket depth only — no `let` tracking — because the one caller is
+/// `inherit`, whose `;` cannot be preceded by a bare `let` at depth zero.
+fn find_semi(mb: &[u8], start: usize, end: usize) -> Option<usize> {
+    let mut depth = 0i32;
+    let mut i = start;
+    while i < end {
+        match mb[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            }
+            b';' if depth == 0 => return Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Is the first non-space byte at or after `p` a `:`?
+fn followed_by_colon(mb: &[u8], p: usize, end: usize) -> bool {
+    mb.get(skip_ws(mb, p, end)) == Some(&b':')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decls(src: &str) -> Vec<Decl> {
+        let source = Source::from_text(src);
+        let mask = Mask::nix(source.text());
+        let ctx = Ctx {
+            source: &source,
+            mask: &mask,
+            mb: mask.masked().as_bytes(),
+        };
+        ctx.file_decls()
+    }
+
+    /// `(kind, label, depth)` per item, which is what the shapes below assert.
+    fn shape(src: &str) -> Vec<(ItemKind, String, u16)> {
+        decls(src)
+            .into_iter()
+            .map(|d| (d.kind, d.label, d.depth))
+            .collect()
+    }
+
+    fn labels(src: &str) -> Vec<String> {
+        decls(src).into_iter().map(|d| d.label).collect()
+    }
+
+    fn span_of(src: &str, label: &str) -> String {
+        let d = decls(src)
+            .into_iter()
+            .find(|d| d.label == label)
+            .unwrap_or_else(|| panic!("no item labelled {label} in {:?}", labels(src)));
+        src[d.span.start..d.span.end].to_owned()
+    }
+
+    #[test]
+    fn attributes_are_reported_at_the_sets_indent() {
+        assert_eq!(
+            shape("{\n  description = \"d\";\n  name = \"n\";\n}\n"),
+            vec![
+                (ItemKind::Attr, "description".to_owned(), 0),
+                (ItemKind::Attr, "name".to_owned(), 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn dotted_paths_are_flattened_into_the_label() {
+        assert_eq!(
+            labels("{\n  inputs.nixpkgs.url = \"github:NixOS/nixpkgs\";\n  inputs.systems.url = \"u\";\n}\n"),
+            vec!["inputs.nixpkgs.url", "inputs.systems.url"]
+        );
+    }
+
+    #[test]
+    fn an_attribute_span_covers_its_whole_value() {
+        let src = "{\n  a = {\n    b = 1;\n  };\n}\n";
+        assert_eq!(span_of(src, "a"), "  a = {\n    b = 1;\n  };");
+    }
+
+    #[test]
+    fn a_bare_attrset_is_not_descended_into() {
+        // `nixConfig` is data: its leaves are values, and listing them would
+        // spend the item budget on a config tree rather than on structure.
+        assert_eq!(
+            labels("{\n  nixConfig = {\n    extra-substituters = [ \"s\" ];\n  };\n}\n"),
+            vec!["nixConfig"]
+        );
+    }
+
+    #[test]
+    fn a_function_values_result_set_is_descended_into() {
+        let src = "{\n  outputs = { self }: {\n    packages = 1;\n    devShells = 2;\n  };\n}\n";
+        assert_eq!(
+            shape(src),
+            vec![
+                (ItemKind::Attr, "outputs".to_owned(), 0),
+                (ItemKind::Attr, "packages".to_owned(), 1),
+                (ItemKind::Attr, "devShells".to_owned(), 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn let_bindings_are_children_of_the_owning_attribute() {
+        let src = "{\n  outputs = { self }:\n    let\n      systems = [ \"x\" ];\n      pkgs = 1;\n    in\n    pkgs;\n}\n";
+        assert_eq!(
+            shape(src),
+            vec![
+                (ItemKind::Attr, "outputs".to_owned(), 0),
+                (ItemKind::LetBinding, "systems".to_owned(), 1),
+                (ItemKind::LetBinding, "pkgs".to_owned(), 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_semicolon_inside_a_let_does_not_end_the_attribute() {
+        // The bug this guards: the `;` after `a = 1` is a let-binding
+        // terminator, not the end of `outputs`.
+        let src = "{\n  outputs = let a = 1; in a;\n  other = 2;\n}\n";
+        assert_eq!(labels(src), vec!["outputs", "a", "other"]);
+        assert!(span_of(src, "outputs").ends_with("in a;"), "{:?}", span_of(src, "outputs"));
+    }
+
+    #[test]
+    fn a_with_body_does_not_end_the_attribute() {
+        let src = "{\n  a = with pkgs; [\n    x\n  ];\n  b = 2;\n}\n";
+        assert_eq!(labels(src), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn an_import_is_an_include_labelled_by_its_path() {
+        let src = "{\n  imports = [ ./a.nix (import ./b.nix) ];\n  x = import ./c.nix;\n}\n";
+        assert_eq!(
+            shape(src),
+            vec![
+                (ItemKind::Attr, "imports".to_owned(), 0),
+                (ItemKind::Import, "./b.nix".to_owned(), 0),
+                (ItemKind::Attr, "x".to_owned(), 0),
+                (ItemKind::Import, "./c.nix".to_owned(), 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn two_includes_on_one_line_are_one_item() {
+        // Two spans that both ended at end-of-line would partially overlap,
+        // which the crate forbids; grouping keeps the pair addressable.
+        let src = "{\n  x = [ (import ./a.nix) (import ./b.nix) ];\n}\n";
+        let all = decls(src);
+        let includes: Vec<&Decl> = all.iter().filter(|d| d.kind == ItemKind::Import).collect();
+        assert_eq!(includes.len(), 1);
+        assert_eq!(includes[0].label, "./a.nix, ./b.nix");
+    }
+
+    #[test]
+    fn inherits_are_grouped_and_named() {
+        let src = "{\n  inherit a b;\n  inherit (pkgs) c;\n  x = 1;\n}\n";
+        let d = decls(src);
+        let inherit: Vec<&Decl> = d.iter().filter(|d| d.kind == ItemKind::Inherit).collect();
+        assert_eq!(inherit.len(), 1, "consecutive inherits are one item");
+        assert_eq!(inherit[0].label, "a, b, c");
+    }
+
+    #[test]
+    fn a_file_level_argument_set_folds_into_the_first_item() {
+        let src = "{ config, pkgs, ... }:\n{\n  imports = [ ];\n  x = 1;\n}\n";
+        let d = decls(src);
+        assert_eq!(
+            d.iter().map(|d| d.kind).collect::<Vec<_>>(),
+            vec![ItemKind::Attr, ItemKind::Attr]
+        );
+        assert_eq!(d[0].label, "imports");
+        assert_eq!(d[0].span.start, 0, "the signature is inside the first item");
+        assert!(
+            d[0].extras.iter().any(|(k, v)| *k == "signature" && v == "true"),
+            "the argument set is folded into the item: {:?}",
+            d[0].extras
+        );
+    }
+
+    #[test]
+    fn a_bare_argument_lambda_is_a_signature_too() {
+        let src = "pkgs: {\n  x = 1;\n}\n";
+        let d = decls(src);
+        assert_eq!(d[0].span.start, 0);
+        assert_eq!(d[0].label, "x");
+    }
+
+    #[test]
+    fn a_signature_with_no_body_is_still_an_item() {
+        let src = "{ config, pkgs, ... }:\n  mkIf true { }\n";
+        let d = decls(src);
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].kind, ItemKind::Signature);
+        assert_eq!(d[0].label, "config, pkgs");
+    }
+
+    #[test]
+    fn a_top_level_let_reports_its_bindings() {
+        assert_eq!(
+            shape("let\n  pkgs = import <nixpkgs> { };\nin\n{\n  x = 1;\n}\n"),
+            vec![
+                (ItemKind::LetBinding, "pkgs".to_owned(), 0),
+                (ItemKind::Import, "<nixpkgs>".to_owned(), 0),
+                (ItemKind::Attr, "x".to_owned(), 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn quoted_attribute_names_are_read_back_from_the_source() {
+        assert_eq!(
+            labels("{\n  \"a.com\" = { root = \"/\"; };\n  \"x y\" = 1;\n}\n"),
+            vec!["a.com", "x y"]
+        );
+    }
+
+    #[test]
+    fn a_string_holding_nix_looking_text_contributes_nothing() {
+        let src = "{\n  script = ''\n    fake = 1;\n    inherit bogus;\n    import ./notreally.nix\n  '';\n  real = 2;\n}\n";
+        assert_eq!(labels(src), vec!["script", "real"]);
+    }
+
+    #[test]
+    fn shell_comments_inside_an_indented_string_are_not_comments() {
+        // The seal-harness `installPhase` shape: every `#` is string content, so
+        // nothing after it may be blanked and nothing inside may become an item.
+        let src = "{\n  installPhase = ''\n    runHook preInstall\n    # Sentinel read by the gateway: identifies the build.\n    ( cd $out && find . -type f | xargs -0 sha256sum > .seal-manifest )\n  '';\n  after = 1;\n}\n";
+        assert_eq!(labels(src), vec!["installPhase", "after"]);
+        assert!(span_of(src, "installPhase").contains(".seal-manifest"));
+    }
+
+    #[test]
+    fn escaped_interpolation_and_quote_do_not_end_an_indented_string() {
+        // `''${` is a literal `${` and `'''` is a literal `'`; neither ends the
+        // string, so the `fake = 1` after them is still string content.
+        let src = "{\n  s = ''\n    ''${notAnAttribute}\n    '''quote\n    fake = 1;\n  '';\n  real = 2;\n}\n";
+        assert_eq!(labels(src), vec!["s", "real"]);
+    }
+
+    #[test]
+    fn an_interpolation_inside_a_string_is_code_but_not_an_item() {
+        let src = "{\n  s = \"a ${toString 1} b\";\n  real = 2;\n}\n";
+        assert_eq!(labels(src), vec!["s", "real"]);
+    }
+
+    #[test]
+    fn a_comment_holding_an_attribute_is_ignored() {
+        let src = "{\n  # fake = 1;\n  /* also.fake = 2; */\n  real = 3;\n}\n";
+        assert_eq!(labels(src), vec!["real"]);
+    }
+
+    #[test]
+    fn dynamic_attribute_names_keep_their_expression_as_the_label() {
+        assert_eq!(
+            labels("{\n  ${name} = 1;\n}\n"),
+            vec!["${name}"]
+        );
+    }
+
+    #[test]
+    fn a_rec_set_is_a_bare_attrset() {
+        assert_eq!(labels("{\n  a = rec {\n    b = 1;\n  };\n}\n"), vec!["a"]);
+    }
+
+    #[test]
+    fn unterminated_input_does_not_hang() {
+        for src in [
+            "{",
+            "{ a =",
+            "{ a = {",
+            "let",
+            "let a =",
+            "'",
+            "''",
+            "''${",
+            "{ inherit",
+            "{ a = let b = 1; in",
+            "{ a = ''''",
+        ] {
+            // The assertion is that this returns at all.
+            let _ = decls(src);
+        }
+    }
+
+    #[test]
+    fn a_nested_set_inside_a_bare_set_is_not_reported() {
+        assert_eq!(
+            labels("{\n  a = { b = { c = 1; }; };\n}\n"),
+            vec!["a"],
+            "one level of a data structure, not every leaf"
+        );
+    }
+
+    #[test]
+    fn sibling_attributes_do_not_overlap() {
+        let src = "{\n  a = 1;\n  b = 2;\n}\n";
+        let d = decls(src);
+        for pair in d.windows(2) {
+            assert!(
+                pair[0].span.end <= pair[1].span.start,
+                "{:?} then {:?}",
+                pair[0].span,
+                pair[1].span
+            );
+        }
+    }
+}

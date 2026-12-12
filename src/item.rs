@@ -57,6 +57,16 @@ pub enum ItemKind {
     Export,
     /// An ambient `declare …` statement.
     Declare,
+    // Nix
+    /// An attribute of an attribute set: `name = value;`, or a dotted path
+    /// `inputs.nixpkgs.url = …` flattened into one label.
+    Attr,
+    /// A `let` binding: `name = value;` between `let` and `in`.
+    LetBinding,
+    /// An `inherit` line (a consecutive run of them is one item).
+    Inherit,
+    /// An `import ./x.nix` include.
+    Include,
     // CI / build logs
     Section,
     Error,
@@ -108,6 +118,10 @@ impl ItemKind {
         ItemKind::Namespace,
         ItemKind::Export,
         ItemKind::Declare,
+        ItemKind::Attr,
+        ItemKind::LetBinding,
+        ItemKind::Inherit,
+        ItemKind::Include,
         ItemKind::Section,
         ItemKind::Error,
         ItemKind::Warning,
@@ -148,6 +162,13 @@ impl ItemKind {
             ItemKind::Namespace => "namespace",
             ItemKind::Export => "export",
             ItemKind::Declare => "declare",
+            ItemKind::Attr => "attr",
+            ItemKind::LetBinding => "let",
+            ItemKind::Inherit => "inherit",
+            // `include` rather than `import`, because `import` already means the
+            // Haskell module list and the JavaScript import block, both of which
+            // are a different thing from a Nix file include.
+            ItemKind::Include => "include",
             ItemKind::Section => "section",
             ItemKind::Error => "error",
             ItemKind::Warning => "warning",
@@ -200,6 +221,13 @@ impl ItemKind {
             ItemKind::Declare => 19,
             ItemKind::Method => 20,
             ItemKind::Variable => 28,
+            // Nix: attributes are the file's structure, so they rank with the
+            // declaration kinds; a `let` binding is a local and ranks below
+            // them. An include is a module dependency, ranked with `Import`.
+            ItemKind::Attr => 13,
+            ItemKind::Include => 12,
+            ItemKind::LetBinding => 28,
+            ItemKind::Inherit => 29,
             ItemKind::Heading => 30,
             ItemKind::Unknown => 40,
         }
