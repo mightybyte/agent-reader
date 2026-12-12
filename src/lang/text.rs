@@ -85,9 +85,32 @@ const TAB_WIDTH: usize = 4;
 /// statement (`const ws = new URL(wsUrl);` became a region). A declaration
 /// keyword qualifies only if it can be followed by a *block*.
 const DECL_KEYWORDS: &[&str] = &[
-    "def", "class", "fn", "func", "function", "impl", "struct", "enum", "trait", "interface",
-    "module", "namespace", "package", "sub", "record", "protocol", "extension", "object", "macro",
-    "pub", "private", "public", "static", "export", "async", "unsafe",
+    "def",
+    "class",
+    "fn",
+    "func",
+    "function",
+    "impl",
+    "struct",
+    "enum",
+    "trait",
+    "interface",
+    "module",
+    "namespace",
+    "package",
+    "sub",
+    "record",
+    "protocol",
+    "extension",
+    "object",
+    "macro",
+    "pub",
+    "private",
+    "public",
+    "static",
+    "export",
+    "async",
+    "unsafe",
 ];
 
 /// Does this line begin with a declaration keyword?
@@ -95,13 +118,16 @@ fn begins_declaration(text: &str) -> bool {
     let t = text.trim_start();
     // Skip comment markers and modifiers so `// def foo` and `pub fn foo` both
     // count.
-    let body = t.trim_start_matches(|c: char| c == '#' || c == '/' || c == '*' || c.is_whitespace());
+    let body =
+        t.trim_start_matches(|c: char| c == '#' || c == '/' || c == '*' || c.is_whitespace());
     let body = body
         .strip_prefix("pub ")
         .or_else(|| body.strip_prefix("export "))
         .unwrap_or(body);
     DECL_KEYWORDS.iter().any(|kw| match body.strip_prefix(kw) {
-        Some(rest) => rest.is_empty() || !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'),
+        Some(rest) => {
+            rest.is_empty() || !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_')
+        }
         None => false,
     })
 }
@@ -186,7 +212,14 @@ impl Summarize for Text {
             .with_metadata("confidence", confidence(&lines))
             .with_metadata("max_blank_run", max_blank_run(&lines).to_string())
             .with_metadata("blocks", blocks.len().to_string())
-            .with_metadata("low_confidence", if confidence(&lines) == "low" { "true" } else { "false" });
+            .with_metadata(
+                "low_confidence",
+                if confidence(&lines) == "low" {
+                    "true"
+                } else {
+                    "false"
+                },
+            );
         if summary.items.is_empty() {
             summary = summary.with_metadata("empty", "true");
         }
@@ -472,7 +505,12 @@ fn build(source: &Source, lines: &[Line]) -> Vec<Block> {
         if let Some(b) = sep_blocks[i].take() {
             match &b {
                 Block::Title { text, .. } => {
-                    close_depth(&mut stack, &mut blocks, 0, last_content_before(lines, *text));
+                    close_depth(
+                        &mut stack,
+                        &mut blocks,
+                        0,
+                        last_content_before(lines, *text),
+                    );
                 }
                 Block::Divider { .. } => {
                     close_depth(&mut stack, &mut blocks, 0, last_content_before(lines, i));
@@ -564,7 +602,10 @@ fn build(source: &Source, lines: &[Line]) -> Vec<Block> {
                 // 3. **It has children**, so a leaf body (`def f():` followed by
                 //    statements) is not decomposed into one item per statement.
                 let boundary = saw_blank || begins_declaration(&source.line_text(i + 1));
-                if boundary && begins_declaration(&source.line_text(i + 1)) && has_children(lines, i, indent) {
+                if boundary
+                    && begins_declaration(&source.line_text(i + 1))
+                    && has_children(lines, i, indent)
+                {
                     stack.push((indent, i));
                 }
             }
@@ -718,7 +759,10 @@ fn signals(lines: &[Line]) -> String {
     if lines.iter().any(|l| l.kind == LineKind::Separator) {
         found.push("separators");
     }
-    if lines.iter().any(|l| l.kind == LineKind::Content && l.indent > 0) {
+    if lines
+        .iter()
+        .any(|l| l.kind == LineKind::Content && l.indent > 0)
+    {
         found.push("indent");
     }
     found.join(",")
@@ -754,7 +798,12 @@ mod tests {
     }
 
     fn labels(src: &str) -> Vec<String> {
-        summarize(src).0.items.into_iter().map(|i| i.label).collect()
+        summarize(src)
+            .0
+            .items
+            .into_iter()
+            .map(|i| i.label)
+            .collect()
     }
 
     fn spans(src: &str) -> Vec<(usize, usize)> {
@@ -829,16 +878,26 @@ mod tests {
         let (s, source) = summarize(src);
         assert_eq!(s.items[0].kind, ItemKind::Heading);
         assert_eq!(s.items[0].label, "Introduction");
-        assert_eq!(s.items[0].extras.get("level").map(String::as_str), Some("1"));
-        // The span covers both the text and its underline.
-        assert_eq!(source.slice(s.items[0].span), "Introduction\n============");
+        assert_eq!(
+            s.items[0].extras.get("level").map(String::as_str),
+            Some("1")
+        );
+        // The span covers both the text and its underline, and then absorbs
+        // the blank line separating it from the next item.
+        assert_eq!(
+            source.slice(s.items[0].span),
+            "Introduction\n============\n\n"
+        );
     }
 
     #[test]
     fn setext_dash_is_level_two() {
         let src = "Sub\n---\n\nbody\n";
         let (s, _) = summarize(src);
-        assert_eq!(s.items[0].extras.get("level").map(String::as_str), Some("2"));
+        assert_eq!(
+            s.items[0].extras.get("level").map(String::as_str),
+            Some("2")
+        );
     }
 
     #[test]
@@ -961,7 +1020,8 @@ fn new() -> Self {
         let src = "just one line\n";
         let (s, source) = summarize(src);
         assert_eq!(s.items.len(), 1);
-        assert_eq!(source.slice(s.items[0].span), "just one line");
+        // The span absorbs the file's trailing newline.
+        assert_eq!(source.slice(s.items[0].span), "just one line\n");
     }
 
     #[test]
@@ -1012,14 +1072,20 @@ fn new() -> Self {
         assert!(sig.contains("blank-runs"), "{sig}");
         assert!(sig.contains("indent"), "{sig}");
         assert!(!sig.contains("separators"), "{sig}");
-        assert_eq!(s.metadata.get("confidence").map(String::as_str), Some("medium"));
+        assert_eq!(
+            s.metadata.get("confidence").map(String::as_str),
+            Some("medium")
+        );
     }
 
     #[test]
     fn all_three_signals_is_high_confidence() {
         let src = "Title\n=====\n\n# Part\n    nested\n\n\n# Two\n";
         let (s, _) = summarize(src);
-        assert_eq!(s.metadata.get("confidence").map(String::as_str), Some("high"));
+        assert_eq!(
+            s.metadata.get("confidence").map(String::as_str),
+            Some("high")
+        );
     }
 
     #[test]
@@ -1028,7 +1094,10 @@ fn new() -> Self {
         // nothing to go on and must say so.
         let src = "a\n\nb\n";
         let (s, _) = summarize(src);
-        assert_eq!(s.metadata.get("confidence").map(String::as_str), Some("low"));
+        assert_eq!(
+            s.metadata.get("confidence").map(String::as_str),
+            Some("low")
+        );
         assert_eq!(
             s.metadata.get("low_confidence").map(String::as_str),
             Some("true")
@@ -1038,7 +1107,10 @@ fn new() -> Self {
     #[test]
     fn max_blank_run_is_reported() {
         let (s, _) = summarize("a\n\n\n\nb\n");
-        assert_eq!(s.metadata.get("max_blank_run").map(String::as_str), Some("3"));
+        assert_eq!(
+            s.metadata.get("max_blank_run").map(String::as_str),
+            Some("3")
+        );
     }
 
     // ---- tabs and CRLF ----
@@ -1054,7 +1126,11 @@ fn new() -> Self {
         // `sub` is tab-indented after a blank line and has `leaf` deeper inside
         // it, so it is a container. Tabs are expanded to a 4-column tab stop, so
         // it nests exactly like four spaces would.
-        assert_eq!(got, vec![("root".to_owned(), 0), ("sub".to_owned(), 1)], "{got:?}");
+        assert_eq!(
+            got,
+            vec![("root".to_owned(), 0), ("sub".to_owned(), 1)],
+            "{got:?}"
+        );
     }
 
     #[test]
@@ -1089,14 +1165,19 @@ fn new() -> Self {
     }
 
     #[test]
-    fn crlf_spans_exclude_the_carriage_return() {
+    fn crlf_spans_do_not_end_on_a_bare_carriage_return() {
         let src = "alpha\r\n\r\nbeta\r\n";
         let (s, source) = summarize(src);
         for item in &s.items {
             let bytes = source.slice_bytes(item.span);
+            // A span may now contain CRs, because it absorbs the `\r\n` and
+            // blank lines that separate it from the next item -- the alternative
+            // is leaving that separator as a whitespace-only gap no item owns.
+            // What it must never do is *end* mid-terminator, on a bare CR: that
+            // is the shape that corrupts extracted text.
             assert!(
-                !bytes.windows(1).any(|w| w == b"\r"),
-                "CR leaked into span for {:?}: {:?}",
+                !bytes.ends_with(b"\r"),
+                "span for {:?} ends on a bare CR: {:?}",
                 item.label,
                 String::from_utf8_lossy(bytes)
             );

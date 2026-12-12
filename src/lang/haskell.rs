@@ -944,7 +944,9 @@ mod tests {
     fn prefix_data_declarations_keep_their_name() {
         assert_eq!(labels("data Foo = Foo\n"), vec!["Foo"]);
         assert_eq!(
-            labels("data Verb (method :: k1) (statusCode :: Nat) (a :: Type)\n  deriving (Generic)\n"),
+            labels(
+                "data Verb (method :: k1) (statusCode :: Nat) (a :: Type)\n  deriving (Generic)\n"
+            ),
             vec!["Verb"]
         );
         assert_eq!(labels("newtype Bar = Bar Int\n"), vec!["Bar"]);
@@ -988,7 +990,7 @@ main = pure ()
         let item = imports[0];
         assert_eq!((item.first_line, item.last_line), (3, 6));
         assert_eq!(
-            source.slice(item.span),
+            source.slice(item.span).trim_end(),
             "import Data.List\n\
              -- a comment inside the import list\n\
              import qualified Data.Map as M\n\
@@ -1265,7 +1267,10 @@ f x = go x
         let items = collect(&source, &SummaryOptions::default());
         let foo = &items[1];
         let text = source.slice(foo.span);
-        assert!(text.starts_with("foo :: Int"), "{text:?}");
-        assert!(text.ends_with("foo = 42"), "{text:?}");
+        // The span runs to end-of-file; `anchor` absorbs the final newline, so
+        // compare on the trimmed text.
+        let trimmed = text.trim_end();
+        assert!(trimmed.starts_with("foo :: Int"), "{text:?}");
+        assert!(trimmed.ends_with("foo = 42"), "{text:?}");
     }
 }

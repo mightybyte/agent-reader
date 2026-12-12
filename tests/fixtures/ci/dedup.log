@@ -1,0 +1,6 @@
+src/Shared.hs:3:1: error: Variable not in scope: sharedHelper
+src/A.hs:10:1: error: Variable not in scope: sharedHelper
+src/B.hs:20:1: error: Variable not in scope: sharedHelper
+src/C.hs:30:1: error: Variable not in scope: sharedHelper
+src/A.hs:99:1: error: Variable not in scope: uniqueOne
+test result: FAILED. 3 passed; 4 failed

@@ -190,10 +190,28 @@ impl Item {
 
     /// Resolve line numbers from the source. Called once per item, after all
     /// spans are final.
+    ///
+    /// Also extends the span forward over trailing whitespace within the last
+    /// line it covers, so consecutive items leave fewer gaps between them. See
+    /// [`Source::extend_span_over_trailing_whitespace`] for why the extension is
+    /// bounded to the current line rather than running to the next item.
     pub fn anchor(&mut self, source: &Source) {
+        // Line numbers describe the item's *content*, so they are taken before
+        // the span absorbs trailing whitespace. The span may therefore end on a
+        // blank line while `last_line` still names the last line with content on
+        // it — which is what "what a human scrolls to" means.
         let (a, b) = source.lines_of(self.span);
         self.first_line = a;
         self.last_line = b;
+        self.span = source.extend_span_over_trailing_whitespace(self.span);
+        // Repeat spans are real regions of the file too, so they get the same
+        // treatment. Missing this is what leaves a whitespace-only gap at a
+        // deduplicated diagnostic's repeat: the primary span absorbs its
+        // newline, the repeat does not, and the caller walking `all_spans()`
+        // trips over the leftover byte.
+        for repeat in &mut self.repeats {
+            *repeat = source.extend_span_over_trailing_whitespace(*repeat);
+        }
     }
 
     pub fn line_count(&self) -> usize {

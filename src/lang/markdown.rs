@@ -312,6 +312,14 @@ mod tests {
         let src = "# Hello World\n\nbody\n";
         let source = Source::from_text(src);
         let s = Markdown.summarize(&source, &SummaryOptions::default());
-        assert_eq!(source.slice(s.items[0].span), "# Hello World");
+        // `anchor` extends the span over the newline and the blank line that
+        // follow the heading, so consecutive items leave no whitespace-only gap
+        // between them. The heading itself is still the whole content.
+        assert_eq!(
+            source.slice(s.items[0].span).trim_end(),
+            "# Hello World",
+            "the span must still cover exactly the heading text"
+        );
+        assert_eq!(source.slice(s.items[0].span), "# Hello World\n\n");
     }
 }

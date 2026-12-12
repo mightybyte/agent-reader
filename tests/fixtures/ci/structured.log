@@ -1,0 +1,8 @@
+[2026-10-19 16:55:23][app][Error][host][PID 68610][ThreadId 12] "writer daemon died: cannot decode byte"
+[2026-10-19 16:55:24][app][Info][host][PID 68610][ThreadId 12] "heartbeat ok"
+[2026-10-19 16:55:25][app][Warning][host][PID 68610][ThreadId 12] "slow query took 4s"
+time=2026-10-19T16:55:26Z level=error msg="connection refused" host=db1
+time=2026-10-19T16:55:27Z level=info msg="retrying"
+ERROR:root:Failed to open config
+CRITICAL:worker:Out of memory
+INFO:root:this is noise

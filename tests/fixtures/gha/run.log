@@ -1,0 +1,43 @@
+================================================================================
+GitHub Actions CI log
+================================================================================
+Repository : acme/widgets
+Workflow   : CI
+Run number : 1283
+Branch     : feat/x
+Conclusion : failure
+================================================================================
+
+JOBS
+  [1] Gate (aarch64-darwin) / Gate (aarch64-darwin)  FAILURE  job 111
+  [2] Gate (x86_64-linux)   / Gate (x86_64-linux)    FAILURE  job 222
+  [3] Deploy docs to Pages                           SKIPPED  job 333
+
+SUMMARY OF FAILURE
+  DRIFT: fixtures/seal.css is not a copy of src/seal.css
+
+================================================================================
+JOB LOG: 1_Gate (aarch64-darwin) _ Gate (aarch64-darwin).txt
+================================================================================
+2026-12-09T19:40:10.3158420Z ##[group]Runner Image Provisioner
+2026-12-09T19:40:10.3178590Z Hosted Compute Agent
+2026-12-09T19:40:10.3181930Z ##[endgroup]
+2026-12-09T19:41:00.0000000Z ##[group]Run make check-agents
+2026-12-09T19:41:01.0000000Z known drift: coder-agent
+2026-12-09T19:41:02.0000000Z DRIFT: frontend/e2e/fixtures/seal.css is not a copy of frontend/src/styles/seal.css
+2026-12-09T19:41:02.1000000Z make: *** [check-agents] Error 1
+2026-12-09T19:41:02.2000000Z ##[endgroup]
+2026-12-09T19:41:02.6722590Z ##[error]Process completed with exit code 2.
+2026-12-09T19:41:03.0000000Z ##[group]Run actions/upload-artifact@v4
+2026-12-09T19:41:04.0000000Z done
+2026-12-09T19:41:04.1000000Z ##[endgroup]
+
+================================================================================
+JOB LOG: 2_Gate (x86_64-linux) _ Gate (x86_64-linux).txt
+================================================================================
+2026-12-09T19:42:00.0000000Z ##[group]Run make check-agents
+2026-12-09T19:42:01.0000000Z DRIFT: frontend/e2e/fixtures/seal.css is not a copy of frontend/src/styles/seal.css
+2026-12-09T19:42:01.1000000Z make: *** [Makefile:35: check-agents] Error 1
+2026-12-09T19:42:01.2000000Z ##[endgroup]
+2026-12-09T19:42:01.3000000Z ##[error]Process completed with exit code 2.
+2026-12-09T19:42:02.0000000Z ##[warning]Node.js 20 is deprecated.

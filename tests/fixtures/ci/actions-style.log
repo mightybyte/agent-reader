@@ -1,0 +1,16 @@
+2024-05-01T10:00:00.0000000Z ##[group]Run cabal build all
+2024-05-01T10:00:01.0000000Z Resolving dependencies...
+2024-05-01T10:00:02.0000000Z Building executable agent-reader
+2024-05-01T10:00:03.0000000Z src/Main.hs:42:8: error: [GHC-88464]
+2024-05-01T10:00:03.1000000Z     Variable not in scope: mainn
+2024-05-01T10:00:03.2000000Z     |
+2024-05-01T10:00:03.3000000Z  42 | mainn = putStrLn "hi"
+2024-05-01T10:00:03.4000000Z     | ^^^^^
+2024-05-01T10:00:04.0000000Z src/Lib.hs:7:1: warning: [-Wunused-imports]
+2024-05-01T10:00:04.1000000Z     The import of ‘Data.List’ is redundant
+2024-05-01T10:00:05.0000000Z ##[endgroup]
+2024-05-01T10:00:06.0000000Z ##[group]Run cabal test
+2024-05-01T10:00:07.0000000Z FAILED tests/test_api.py::test_status - AssertionError: 500 != 200
+2024-05-01T10:00:08.0000000Z test result: FAILED. 12 passed; 3 failed; 0 ignored
+2024-05-01T10:00:09.0000000Z ##[endgroup]
+2024-05-01T10:00:10.0000000Z ##[error]Process completed with exit code 1.

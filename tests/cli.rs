@@ -1,0 +1,408 @@
+//! CLI behaviour: detection, exit codes, the four output formats, stdin, and
+//! multi-file handling.
+//!
+//! These run the real `agr` binary, because they are about the command-line
+//! contract rather than about a summarizer's internals. Everything else in the
+//! suite drives the library directly.
+
+mod common;
+
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+use common::*;
+
+/// `agr` under test: the binary Cargo built for this test run.
+fn agr() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_agr"))
+}
+
+struct Output {
+    status: i32,
+    stdout: String,
+    stderr: String,
+}
+
+fn run(args: &[&str]) -> Output {
+    run_with_stdin(args, None)
+}
+
+fn run_with_stdin(args: &[&str], stdin: Option<&[u8]>) -> Output {
+    let mut cmd = agr();
+    cmd.args(args);
+    cmd.stdin(if stdin.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    });
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+
+    let mut child = cmd.spawn().expect("spawning agr");
+    if let Some(bytes) = stdin {
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin is piped")
+            .write_all(bytes)
+            .expect("writing stdin");
+    }
+    let out = child.wait_with_output().expect("waiting for agr");
+    Output {
+        status: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+fn path(rel: &str) -> String {
+    fixture(rel).to_string_lossy().into_owned()
+}
+
+// ------------------------------------------------------------ exit codes
+
+/// Success is 0 for a file the tool understands.
+#[test]
+fn exit_zero_on_a_recognized_file() {
+    let out = run(&[&path("markdown/Guide.md")]);
+    assert_eq!(out.status, 0, "stderr: {}", out.stderr);
+    assert!(out.stdout.contains("Agent Reader Guide"));
+}
+
+/// Binary content is exit 1 — "I could not do the job" — distinct from "I
+/// crashed", which is exit 2 so a script can tell the two apart.
+///
+/// Plain prose is *not* an error any more: the generic text summarizer claims
+/// any text file, so the only content left unsummarizable is binary.
+#[test]
+fn exit_one_on_binary_content() {
+    let dir = std::env::temp_dir().join(format!("agr-cli-{}-unrec", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("blob.weird");
+    std::fs::write(&file, [0u8, 1, 2, 3, b'b', b'i', b'n', 0xff, 0xfe, 0x00]).unwrap();
+
+    let out = run(&[&file.to_string_lossy()]);
+    assert_eq!(
+        out.status, 1,
+        "stdout: {} stderr: {}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stderr.contains("binary"),
+        "stderr should say why: {}",
+        out.stderr
+    );
+}
+
+/// Plain text with no markup is summarized by the generic fallback rather than
+/// rejected, and the summary admits its own low confidence.
+#[test]
+fn plain_prose_falls_back_to_the_text_summarizer() {
+    let dir = std::env::temp_dir().join(format!("agr-cli-{}-prose", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("prose.weird");
+    std::fs::write(&file, "just some prose\n\nwith no structure at all\n").unwrap();
+
+    let out = run(&[&file.to_string_lossy()]);
+    assert_eq!(out.status, 0, "stderr: {}", out.stderr);
+    assert!(
+        out.stdout.contains("(text)"),
+        "prose should be claimed by the generic text summarizer: {}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains("low_confidence=true"),
+        "a guessed segmentation must say it is a guess: {}",
+        out.stdout
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Errors — a missing file, a bad `--type`, a bad `--kinds` — are exit 2.
+#[test]
+fn exit_two_on_an_error() {
+    let missing = run(&[&path("does/not/exist.hs")]);
+    assert_eq!(missing.status, 2, "a missing file is an error");
+
+    let bad_type = run(&["--type", "nope", &path("markdown/Guide.md")]);
+    assert_eq!(bad_type.status, 2, "an unknown --type is an error");
+
+    let bad_kind = run(&["-k", "nope", &path("markdown/Guide.md")]);
+    assert_eq!(bad_kind.status, 2, "an unknown -k is an error");
+}
+
+/// `--list-formats` exits 0 and prints every registered format.
+#[test]
+fn list_formats_lists_every_format() {
+    let out = run(&["--list-formats"]);
+    assert_eq!(out.status, 0);
+    for name in ["haskell", "gha", "ci-log", "markdown"] {
+        assert!(
+            out.stdout.contains(name),
+            "--list-formats must mention {name}: {}",
+            out.stdout
+        );
+    }
+}
+
+// ------------------------------------------------------------- stdin
+
+/// `-` reads stdin, so the tool composes in a pipeline.
+#[test]
+fn dash_reads_stdin() {
+    let out = run_with_stdin(&["-"], Some(b"# One\n\n## Two\n"));
+    assert_eq!(out.status, 0, "stderr: {}", out.stderr);
+    assert!(
+        out.stdout.contains("One"),
+        "stdin input must be summarized: {}",
+        out.stdout
+    );
+}
+
+// ------------------------------------------------------------ outputs
+
+/// The text report names the file, its format, its size and its item counts.
+#[test]
+fn text_output_has_a_header_and_kind_counts() {
+    let out = run(&[&path("haskell/Basic.hs")]);
+    assert_eq!(out.status, 0);
+    let first = out.stdout.lines().next().unwrap_or("");
+    assert!(
+        first.contains("haskell") && first.contains("lines") && first.contains("items"),
+        "header line was {first:?}"
+    );
+    assert!(
+        out.stdout.contains("[") && out.stdout.contains("function"),
+        "the kind-count summary is missing: {}",
+        out.stdout
+    );
+}
+
+/// JSON output parses, and its `items[].bytes` slices the original file.
+#[test]
+fn json_output_is_valid_and_slices_the_file() {
+    let rel = "haskell/Basic.hs";
+    let out = run(&["-o", "json", &path(rel)]);
+    assert_eq!(out.status, 0, "stderr: {}", out.stderr);
+
+    let value: serde_json::Value = serde_json::from_str(&out.stdout).expect("valid JSON");
+    let raw = fixture_bytes(rel);
+    assert_eq!(value["total_bytes"].as_u64().unwrap() as usize, raw.len());
+
+    let items = value["items"].as_array().expect("items array");
+    assert!(!items.is_empty());
+    for item in items {
+        let start = item["bytes"][0].as_u64().unwrap() as usize;
+        let end = item["bytes"][1].as_u64().unwrap() as usize;
+        assert!(end <= raw.len(), "item span past the end of the file");
+        // The slice is valid and non-empty; deeper checks live in properties.rs.
+        assert!(!raw[start..end].is_empty());
+    }
+}
+
+/// `-o labels` is `label<TAB>path:start-end`, one record per item, and the
+/// record count matches the JSON item count.
+#[test]
+fn labels_output_is_one_record_per_item() {
+    let rel = "gha/run.log";
+    let labels = run(&["-o", "labels", &path(rel)]);
+    let json = run(&["-o", "json", &path(rel)]);
+    let value: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+
+    let lines: Vec<&str> = labels.stdout.lines().filter(|l| !l.is_empty()).collect();
+    assert_eq!(
+        lines.len(),
+        value["items"].as_array().unwrap().len(),
+        "labels output and JSON output disagree on the item count"
+    );
+    for line in lines {
+        let (label, location) = line.split_once('\t').unwrap_or_else(|| {
+            panic!("labels line has no tab: {line:?}");
+        });
+        assert!(!label.is_empty());
+        assert!(
+            location.contains(':') && location.contains('-'),
+            "location was {location:?}"
+        );
+    }
+}
+
+/// `-o offsets` is `kind<TAB>start<TAB>end<TAB>label`, four fields, and slicing
+/// at the offsets reproduces the item's bytes.
+#[test]
+fn offsets_output_slices_exactly() {
+    let rel = "haskell/Tricky.hs";
+    let out = run(&["-o", "offsets", &path(rel)]);
+    assert_eq!(out.status, 0);
+    let raw = fixture_bytes(rel);
+
+    let mut seen = 0;
+    for line in out.stdout.lines().filter(|l| !l.is_empty()) {
+        let fields: Vec<&str> = line.split('\t').collect();
+        assert_eq!(fields.len(), 4, "offsets line was {line:?}");
+        let start: usize = fields[1].parse().expect("start offset");
+        let end: usize = fields[2].parse().expect("end offset");
+        assert!(start <= end && end <= raw.len());
+        assert!(
+            !raw[start..end].is_empty(),
+            "offset record points at zero bytes: {line:?}"
+        );
+        seen += 1;
+    }
+    assert!(seen > 0, "no offsets were printed");
+}
+
+/// Every output format agrees on how many items there are.
+#[test]
+fn all_output_formats_agree_on_item_count() {
+    for rel in [
+        "haskell/Basic.hs",
+        "markdown/Guide.md",
+        "ci/build.log",
+        "gha/run.log",
+    ] {
+        let json = run(&["-o", "json", &path(rel)]);
+        let value: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+        let expected = value["items"].as_array().unwrap().len();
+
+        let labels = run(&["-o", "labels", &path(rel)]);
+        let n_labels = labels.stdout.lines().filter(|l| !l.is_empty()).count();
+        assert_eq!(n_labels, expected, "{rel}: labels vs json");
+
+        let offsets = run(&["-o", "offsets", &path(rel)]);
+        let n_offsets = offsets.stdout.lines().filter(|l| !l.is_empty()).count();
+        assert_eq!(n_offsets, expected, "{rel}: offsets vs json");
+    }
+}
+
+// ------------------------------------------------------------ stdin/stdout
+
+/// `-n` caps the items and the text output says so, so a truncated report is
+/// never mistaken for a complete one.
+#[test]
+fn text_output_reports_truncation() {
+    let out = run(&["-n", "2", &path("haskell/Basic.hs")]);
+    assert_eq!(out.status, 0);
+    assert!(
+        out.stdout.contains("truncated to 2 of"),
+        "the report must say it was truncated: {}",
+        out.stdout
+    );
+}
+
+/// `-x` extracts exactly the item's bytes, with no summary decoration.
+#[test]
+fn extract_returns_only_the_item_bytes() {
+    let out = run(&["-x", "Name", &path("haskell/Basic.hs")]);
+    assert_eq!(out.status, 0, "stderr: {}", out.stderr);
+    assert_eq!(
+        out.stdout.trim_end(),
+        "type Name = String",
+        "extraction must return the declaration and nothing else"
+    );
+}
+
+/// An extraction selector that matches nothing is an error, not a silent empty
+/// success — otherwise a pipeline would silently consume nothing.
+#[test]
+fn extract_with_no_match_is_an_error() {
+    let out = run(&["-x", "no-such-item", &path("haskell/Basic.hs")]);
+    assert_ne!(out.status, 0, "a failed extraction must not exit 0");
+    assert!(
+        out.stderr.contains("no item matches"),
+        "stderr was {:?}",
+        out.stderr
+    );
+}
+
+/// `-t` forces a summarizer, which is how an extension-less or misnamed file is
+/// handled.
+#[test]
+fn type_flag_forces_a_summarizer() {
+    let dir = std::env::temp_dir().join(format!("agr-cli-{}-force", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("notes.unknown");
+    std::fs::write(&file, "# One\n\n## Two\n").unwrap();
+
+    let forced = run(&["-t", "markdown", &file.to_string_lossy()]);
+    assert_eq!(forced.status, 0, "stderr: {}", forced.stderr);
+    assert!(
+        forced.stdout.contains("-- heading") && forced.stdout.contains("One"),
+        "forced markdown summarization should produce the heading outline: {}",
+        forced.stdout
+    );
+    assert!(
+        !forced.stdout.contains("Two"),
+        "the default outline is the H1 set, so `## Two` is not shown: {}",
+        forced.stdout
+    );
+
+    let unknown = run(&["-t", "nope", &file.to_string_lossy()]);
+    assert_eq!(unknown.status, 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ------------------------------------------------------- directory walking
+
+/// A directory argument is walked recursively, so a whole tree summarizes in one
+/// invocation.
+#[test]
+fn directory_walk_finds_nested_files() {
+    let dir = std::env::temp_dir().join(format!("agr-cli-{}-walk", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("top.md"), "# Top\n").unwrap();
+    std::fs::write(dir.join("sub/deep.md"), "# Deep\n").unwrap();
+    std::fs::write(dir.join("sub/notes.txt"), "# not markdown\n").unwrap();
+
+    let out = run(&[&dir.to_string_lossy()]);
+    assert_eq!(out.status, 0, "stderr: {}", out.stderr);
+    assert!(out.stdout.contains("Top"), "{}", out.stdout);
+    assert!(out.stdout.contains("Deep"), "{}", out.stdout);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `--no-recursive` stops at the top level.
+#[test]
+fn no_recursive_stops_at_the_top_level() {
+    let dir = std::env::temp_dir().join(format!("agr-cli-{}-flat", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("top.md"), "# Top\n").unwrap();
+    std::fs::write(dir.join("sub/deep.md"), "# Deep\n").unwrap();
+
+    let out = run(&["--no-recursive", &dir.to_string_lossy()]);
+    assert_eq!(out.status, 0);
+    assert!(out.stdout.contains("Top"), "{}", out.stdout);
+    assert!(
+        !out.stdout.contains("Deep"),
+        "--no-recursive must not descend: {}",
+        out.stdout
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Hidden files and build directories are skipped, so a walk does not summarize
+/// `.env` or `dist-newstyle`.
+#[test]
+fn walk_skips_hidden_and_build_directories() {
+    let dir = std::env::temp_dir().join(format!("agr-cli-{}-skip", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("dist-newstyle")).unwrap();
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
+    std::fs::write(dir.join("real.md"), "# Real\n").unwrap();
+    std::fs::write(dir.join("dist-newstyle/generated.md"), "# Generated\n").unwrap();
+    std::fs::write(dir.join(".git/config.md"), "# Config\n").unwrap();
+    std::fs::write(dir.join(".hidden.md"), "# Hidden\n").unwrap();
+
+    let out = run(&[&dir.to_string_lossy()]);
+    assert_eq!(out.status, 0);
+    assert!(out.stdout.contains("Real"), "{}", out.stdout);
+    for skipped in ["Generated", "Config", "Hidden"] {
+        assert!(
+            !out.stdout.contains(skipped),
+            "{skipped} was summarized but should have been skipped: {}",
+            out.stdout
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

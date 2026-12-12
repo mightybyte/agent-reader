@@ -1,0 +1,5 @@
+[32m   Compiling[0m agent-reader v0.1.0
+[31merror[E0308][0m: mismatched types
+[33mwarning[0m: unused variable
+[31mFAILED[39m tests/test_x.py::test_y
+[32mtest result: ok.[0m 3 passed
