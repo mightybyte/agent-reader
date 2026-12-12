@@ -5,6 +5,10 @@
 //! declarations, type signatures (folded into the definitions they describe),
 //! value bindings, fixities, pattern synonyms and foreign imports.
 //!
+//! The import list is the one exception to "one item per declaration": it is
+//! reported as a single item covering the whole section, so it costs one entry
+//! rather than one per `import` line.
+//!
 //! ## Layout
 //!
 //! A declaration at column 1 starts a new top-level item. It runs until the
@@ -23,7 +27,7 @@
 
 use crate::item::{Item, ItemKind};
 use crate::scan::{
-    collapse, find_at_depth0, is_symbol, is_symbol_char, split_word, take_ident, Mask,
+    collapse, find_at_depth0, is_symbol, is_symbol_char, split_word, take_ident, truncate, Mask,
 };
 use crate::source::{Source, Span};
 use crate::summarize::{Summarize, SummaryOptions};
@@ -139,8 +143,15 @@ fn collect(source: &Source, opts: &SummaryOptions) -> Vec<Item> {
     }
     let decls = kept;
 
+    // One item for the whole import list, not one per `import` line.
+    let decls = merge_imports(decls);
+
     decls
         .into_iter()
+        // `--no-noise` is documented to drop the import list, and it is the
+        // one item in a Haskell summary that a reader asking for "the
+        // structure" is least likely to want.
+        .filter(|d| opts.include_noise || d.kind != ItemKind::Import)
         .filter(|d| opts.wants_kind(d.kind))
         .map(|d| {
             let mut item = Item::new(d.kind, d.label, d.span)
@@ -153,6 +164,81 @@ fn collect(source: &Source, opts: &SummaryOptions) -> Vec<Item> {
             item
         })
         .collect()
+}
+
+/// Collapse the file's import list into a single item.
+///
+/// Imports are rarely what a reader came for: they are a block of setup lines
+/// between the module header and the code. One item per `import` line spends
+/// the reader's attention — and, with `--max-items`, the item budget — on the
+/// least interesting part of the file, and pushes the declarations that do
+/// matter down the list.
+///
+/// Merging them keeps the section fully addressable: the item's span covers
+/// every import (comments and blank lines between them included), so
+/// `-x kind:import` returns the whole section byte for byte, and `line:N` on
+/// any import line still lands on it.
+///
+/// Only *adjacent* imports merge. A pragma or a declaration between two
+/// imports keeps them apart, so a merged span never silently swallows
+/// something that is not an import.
+fn merge_imports(decls: Vec<Decl>) -> Vec<Decl> {
+    let mut out: Vec<Decl> = Vec::with_capacity(decls.len());
+    // The import section under construction, and the modules it names.
+    let mut section: Option<Decl> = None;
+    let mut modules: Vec<String> = Vec::new();
+
+    for decl in decls {
+        if decl.kind != ItemKind::Import {
+            flush_imports(&mut section, &mut modules, &mut out);
+            out.push(decl);
+            continue;
+        }
+        modules.push(decl.name.clone());
+        section = Some(match section.take() {
+            Some(mut prev) => {
+                prev.span = prev.span.merge(decl.span);
+                prev
+            }
+            None => decl,
+        });
+    }
+    flush_imports(&mut section, &mut modules, &mut out);
+    out
+}
+
+/// Finish the import section accumulated in `section` and push it to `out`.
+fn flush_imports(section: &mut Option<Decl>, modules: &mut Vec<String>, out: &mut Vec<Decl>) {
+    let Some(mut decl) = section.take() else {
+        return;
+    };
+    // An `import` with no module after it (`import` alone on a line, only
+    // reachable in a file mid-edit) contributes no name; a blank label would
+    // make the item unselectable.
+    let modules: Vec<String> = std::mem::take(modules)
+        .into_iter()
+        .filter(|m| !m.is_empty())
+        .collect();
+
+    // One import keeps its module name as the label, as before. A section is
+    // labelled by every module it imports, so the item says what it contains
+    // rather than just that imports exist, and it stays distinguishable from
+    // the other sections of a CPP-heavy file. Long lists are truncated like
+    // every other label in this crate, because `-o labels` is one line per
+    // item; `import_count` keeps the count that truncation drops.
+    decl.label = if modules.is_empty() {
+        "<import>".to_owned()
+    } else if decl.label.is_empty() || modules.len() > 1 {
+        truncate(&modules.join(", "), 120)
+    } else {
+        decl.label.clone()
+    };
+    decl.name = "imports".to_owned();
+    // Always present, so `-x import_count:N` works uniformly and a label cut
+    // off by the length limit still says how many imports it stands for.
+    decl.extras
+        .push(("import_count", modules.len().to_string()));
+    out.push(decl);
 }
 
 fn signature_decl(source: &Source, span: Span, names: &[String]) -> Decl {
@@ -867,7 +953,109 @@ mod tests {
     #[test]
     fn module_and_imports() {
         let src = "module Foo.Bar (x) where\nimport Data.List\nimport qualified Data.Map as M\n";
-        assert_eq!(labels(src), vec!["Foo.Bar", "Data.List", "Data.Map"]);
+        // The import list is one item, not one per import.
+        assert_eq!(labels(src), vec!["Foo.Bar", "Data.List, Data.Map"]);
+    }
+
+    /// The whole import section is one item, with a span covering every line
+    /// of it, so `-x kind:import` still returns the bytes a reader would have
+    /// got item by item before.
+    #[test]
+    fn import_section_is_a_single_spanning_item() {
+        let src = "\
+module M where
+
+import Data.List
+-- a comment inside the import list
+import qualified Data.Map as M
+import Control.Monad
+
+main :: IO ()
+main = pure ()
+";
+        let source = Source::from_text(src);
+        let items = collect(&source, &SummaryOptions::default());
+        let imports: Vec<_> = items
+            .iter()
+            .filter(|i| i.kind == ItemKind::Import)
+            .collect();
+        assert_eq!(
+            imports.len(),
+            1,
+            "{:?}",
+            items.iter().map(|i| &i.label).collect::<Vec<_>>()
+        );
+        let item = imports[0];
+        assert_eq!((item.first_line, item.last_line), (3, 6));
+        assert_eq!(
+            source.slice(item.span),
+            "import Data.List\n\
+             -- a comment inside the import list\n\
+             import qualified Data.Map as M\n\
+             import Control.Monad"
+        );
+        // The label lists the modules; the count survives truncation and is
+        // queryable (`-x import_count:3`).
+        assert_eq!(
+            item.extras.get("import_count").map(String::as_str),
+            Some("3")
+        );
+    }
+
+    /// Only adjacent imports merge: a declaration between two of them must not
+    /// be swallowed by a merged span.
+    #[test]
+    fn imports_separated_by_a_declaration_stay_separate() {
+        let src = "\
+import Data.List
+
+main :: IO ()
+main = pure ()
+
+import Data.Map
+";
+        assert_eq!(labels(src), vec!["Data.List", "main", "Data.Map"]);
+    }
+
+    /// `--no-noise` drops the import section (`SummaryOptions::include_noise`),
+    /// as it is documented to. Before the section became a single item this
+    /// flag did nothing at all for Haskell.
+    #[test]
+    fn no_noise_drops_the_import_section() {
+        let src = "module M where\nimport Data.List\nimport Data.Map\n\nmain = pure ()\n";
+        let source = Source::from_text(src);
+        let opts = SummaryOptions {
+            include_noise: false,
+            ..Default::default()
+        };
+        let got: Vec<String> = collect(&source, &opts)
+            .into_iter()
+            .map(|i| i.label)
+            .collect();
+        assert_eq!(got, vec!["M", "main"]);
+    }
+
+    /// Every import line is in the section's span, so extraction is lossless.
+    #[test]
+    fn import_section_extracts_every_import() {
+        let src = "\
+module M where
+import Data.List
+import qualified Data.Map as M
+import Control.Monad
+main = pure ()
+";
+        let source = Source::from_text(src);
+        let items = collect(&source, &SummaryOptions::default());
+        let item = items
+            .iter()
+            .find(|i| i.kind == ItemKind::Import)
+            .expect("import item");
+        let text = source.slice(item.span);
+        for module in ["Data.List", "Data.Map", "Control.Monad"] {
+            assert!(text.contains(module), "{text:?} missing {module}");
+        }
+        assert!(!text.contains("main"), "{text:?} must not include code");
     }
 
     #[test]
