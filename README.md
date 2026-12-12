@@ -526,7 +526,6 @@ src/
   source.rs       Source + Span: byte-offset primitive, line index
   item.rs         Item, ItemKind, Severity
   scan.rs         Comment/string masking, depth-aware scanning, helpers
-  scan/shell.rs   shell masking: heredocs, quoting, substitutions
   summarize.rs    Summarize trait, options, detection
   output.rs       text / json / labels / offsets rendering
   select.rs       selector parsing and byte extraction
