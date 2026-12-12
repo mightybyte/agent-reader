@@ -127,33 +127,14 @@ pub fn labels_of(summary: &Summary, kind: &str) -> Vec<String> {
 }
 
 /// Every item kind name a user can pass to `-k`.
+///
+/// Read from [`agent_reader::ItemKind::ALL`], the same list the CLI's `-k`
+/// parser and `--list-formats` use. A second, hand-maintained list here was the
+/// mechanism by which `job` and `step` came to be emitted by the Actions
+/// summarizers while being rejected by `-k`; one list makes that impossible.
 pub fn listable_kinds() -> Vec<String> {
-    const KINDS: &[agent_reader::ItemKind] = &[
-        agent_reader::ItemKind::Module,
-        agent_reader::ItemKind::Pragma,
-        agent_reader::ItemKind::Import,
-        agent_reader::ItemKind::Data,
-        agent_reader::ItemKind::Newtype,
-        agent_reader::ItemKind::TypeAlias,
-        agent_reader::ItemKind::TypeFamily,
-        agent_reader::ItemKind::TypeInstance,
-        agent_reader::ItemKind::TypeClass,
-        agent_reader::ItemKind::Instance,
-        agent_reader::ItemKind::Function,
-        agent_reader::ItemKind::Signature,
-        agent_reader::ItemKind::PatternSynonym,
-        agent_reader::ItemKind::ForeignImport,
-        agent_reader::ItemKind::Fixity,
-        agent_reader::ItemKind::Default,
-        agent_reader::ItemKind::Deriving,
-        agent_reader::ItemKind::OtherDecl,
-        agent_reader::ItemKind::Heading,
-        agent_reader::ItemKind::Section,
-        agent_reader::ItemKind::Error,
-        agent_reader::ItemKind::Warning,
-        agent_reader::ItemKind::Failure,
-        agent_reader::ItemKind::Note,
-        agent_reader::ItemKind::Unknown,
-    ];
-    KINDS.iter().map(|k| k.as_str().to_owned()).collect()
+    agent_reader::ItemKind::ALL
+        .iter()
+        .map(|k| k.as_str().to_owned())
+        .collect()
 }

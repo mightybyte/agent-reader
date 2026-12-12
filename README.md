@@ -50,6 +50,7 @@ ci.log (ci-log) 545210 lines, 5 items
 | `gha` | content: run header + `JOB LOG:` sections | jobs, failed steps, errors, warnings, failures, run header |
 | `gha-job` | content: `##[group]` steps + Actions framing, no run header | failed steps, errors, warnings, failures |
 | `ci-log` | `.log`, `.out`, `.txt`, content | errors, warnings, test failures, sections, notes |
+| `javascript` | `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts` | interfaces, type aliases, enums, classes and their methods, functions, module-level `const`/`let`/`var`, namespaces, ambient `declare` blocks, `export` re-exports, the import block |
 | `markdown` | `.md`, `.markdown`, `.mdx`, content | headings |
 
 Detection is extension first, then content sniffing, so extension-less logs and
@@ -282,6 +283,35 @@ literals blanked out (byte-for-byte, newlines preserved). A haddock comment full
 of `data Foo = Bar` examples does not produce fake declarations. The same pass
 handles nested `{- -}` comments, char literals vs. primes (`x'`), and pragmas.
 
+TypeScript and JavaScript need four more rules, and each exists because a
+simpler one is measurably wrong:
+
+- **Template literals are not opaque.** `` `…${expr}…` `` is data around a
+  substitution that is real code, and substitutions nest. The masker keeps a
+  state stack, so `` `one${ `two${ `three` }` }four` `` is three frames deep and
+  every level comes out right.
+- **JSX children are prose.** This is what makes `.tsx` harder than `.ts`.
+  Inside `<p>…</p>` the text is not code: `Don't panic` holds an apostrophe a
+  naive string scanner reads as an opening quote, and `//` is not a comment. So
+  children are blanked, `{…}` inside them is scanned as code, and elements are
+  tracked by depth — `{items.map(i => <li>{i}</li>)}` works.
+- **A `/` is a regex or a division depending on the token before it.** The masker
+  blanks one only where the answer is unambiguous (after an operator, a `(`, a
+  comma, `return`); when the preceding token could end an expression it leaves
+  the `/` alone. Leaving a regex unmasked costs little — the worst case is a `'`
+  inside a character class — while blanking a division is an unrecoverable
+  over-reach.
+- **A `<` is a comparison or an element.** Two tests must both pass: an
+  expression may begin here, *and* a tag name follows. `a<b` and
+  `useState<Foo>(x)` fail the second, and a tag whose attribute list then
+  contains something no attribute list can (`(`, `)`, `;`) is restored byte for
+  byte and rescanned as code. A misidentification costs nothing.
+
+One deliberate escape hatch: an **unterminated** JSX block would otherwise blank
+the rest of the module, so a column-0 `export`/`import`/`class`/`function`/
+`interface`/`namespace`/`declare` resynchronises out of it. Blanking real
+structure is a far worse failure than a slightly short span.
+
 ### Layout by column 1
 
 Top-level declarations start at column 1 and run until the next column-1 line
@@ -350,6 +380,45 @@ spans still come from the original bytes.
 
 ## Verification
 
+### TypeScript / JavaScript against the fallback
+
+Roadmap §4 asks for a comparison harness rather than an assertion, because an
+assertion on a number fires on every improvement. `cargo run --release --example
+compare -- -t javascript <dir>...` runs both summarizers over the same files and
+prints the §4 metrics. On 2,156 real files from five repositories
+(nanoclaw, opencode, codegraph, seal-harness, vtag):
+
+| corpus | files | items | sections | R | boundary recall | boundary precision | IoU | label quality | junk rate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| js | 57 | 725 | 557 | 0.77 | 0.33 | 0.42 | 0.39 | 0.98 | 0.13 |
+| ts | 1,661 | 9,452 | 15,770 | 1.67 | 0.54 | 0.33 | 0.71 | 1.00 | 0.15 |
+| tsx | 438 | 1,314 | 2,890 | 2.20 | 0.53 | 0.24 | 0.71 | 0.99 | 0.10 |
+| **total** | **2,156** | **11,491** | **19,217** | **1.67** | **0.53** | **0.32** | **0.69** | **1.00** | **0.15** |
+
+Read it the way §4 says to. **Label quality 1.00 against the fallback's ~0.0** is
+the whole result: every custom label is an identifier, and the fallback's are
+statement lines (`const ws = new URL(wsUrl);`). **IoU 0.69** says the regions are
+roughly right but not identical — expected, since a method is grouped under its
+class and an import block is one item where the fallback sees many paragraphs.
+**Boundary recall 0.53 with IoU 0.69** is the calibration §4 records for Haskell
+(0.40 / 0.85): boundary coincidence is a harsh metric and IoU is the fair one.
+**R = 1.68** means the fallback emits more sections than there are declarations —
+consistent with §3's measured 1.40 sections per TypeScript declaration, and the
+reason `-k function` is a capability the fallback simply lacks.
+
+The `js` row is the honest outlier: IoU 0.39 against `.ts`'s 0.71. The cause was
+CommonJS wrapper functions — `(() => { … })()` and `var x = (function () { … })()`
+— which the summarizer first treated as opaque, so a 622-line module reported
+zero items. Both forms now have their bodies scanned, and the `.js` item count on
+this corpus went from 700 to 725 with nothing else changed. What remains is
+structural: a wrapper's contents are reported one level deeper than the
+fallback's flat sections, so per-item IoU stays low even though the declarations
+are all found. The narrower `~/code` sample (267 files, where the `.js` sources
+are hand-written rather than generated) shows IoU 0.79 and R 1.54 — the same
+range as `.ts`.
+
+### Real corpora
+
 Beyond unit tests, the summarizers were run against real corpora:
 
 - **3537 Haskell files** (servant, pureclaw, vtag, seal-harness, ...),
@@ -358,6 +427,9 @@ Beyond unit tests, the summarizers were run against real corpora:
 - **200 real logs**, 541 items: every span starts at a line boundary and every
   reported line number points inside its span.
 - **300 real Markdown files**, 382 items: every heading span contains its marker.
+- **19,543 files across `~/code`** through `cargo run --example invariants`:
+  zero TypeScript/JavaScript violations (377 remain, all pre-existing Markdown
+  defects with empty labels — verified identical on unmodified `main`).
 
 Extraction was verified byte-identical to `sed -n 'A,Bp'` on unicode files, and
 constructor extraction was verified independently: across 5305 real `data`/
@@ -382,6 +454,25 @@ Bugs these runs caught, all now covered by regression tests:
   strings was misdetected as a CI run. Now every marker is anchored to a line
   start — the same anchoring principle that fixed the quoted-`[Error]` bug.
 
+Bugs the TypeScript corpus runs caught:
+
+- A method's return type can *contain* an object type literal —
+  `getCallers(id: string): Array<{ node: Node }> {` — and reading the first `{`
+  as the body gave a span that ended seven bytes into the signature. The
+  angle-bracket depth is now tracked.
+- A whole module wrapped in `(() => { … })()` summarised to zero items, because
+  the statement was opaque. Wrapper bodies are now scanned, including the
+  `var x = (function () { … })()` form, which reports the binding *and* its
+  contents. An arrow function that is never invoked — a React component — is
+  still one item.
+- A statement's span stopped at its `;`, leaving a trailing `// comment` owned by
+  neither it nor the next item. A span now runs to the end of its line, and
+  starts at the beginning of it, so the two are contiguous.
+- `export default { a: 1 }` was labelled with its own first property, because
+  `export default` was not distinguished from `export { … }`.
+- `-k step` and `-k job` exited 2 for kinds the Actions summarizers emit. Three
+  hand-maintained kind lists are now one (`ItemKind::ALL`).
+
 ## Layout
 
 ```
@@ -395,9 +486,13 @@ src/
   walk.rs         directory walking
   lang/
     haskell.rs    top-level declarations
+    javascript.rs TypeScript / JavaScript declarations
     gha.rs        GitHub Actions run / job logs
     ci.rs         build + CI logs
     markdown.rs   heading outline
+examples/
+  compare.rs      custom summarizer vs the `text` fallback, per roadmap §4
+  invariants.rs   the span invariants, checked on whatever it is pointed at
 ```
 
 Adding a format means implementing `Summarize` (two methods) and registering it

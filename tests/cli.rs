@@ -135,13 +135,85 @@ fn exit_two_on_an_error() {
 fn list_formats_lists_every_format() {
     let out = run(&["--list-formats"]);
     assert_eq!(out.status, 0);
-    for name in ["haskell", "gha", "ci-log", "markdown"] {
+    for name in ["haskell", "gha", "ci-log", "markdown", "javascript", "text"] {
         assert!(
             out.stdout.contains(name),
             "--list-formats must mention {name}: {}",
             out.stdout
         );
     }
+}
+
+/// `--list-formats` and the `-k` parser are the same list.
+///
+/// They were not, and the drift was user-visible: the Actions summarizers emit
+/// `job` and `step`, but `-k step run.log` exited 2 with "unknown item kind" for
+/// an item the tool had just printed. Both now read `ItemKind::ALL`.
+#[test]
+fn every_listed_kind_is_accepted_by_k() {
+    let listed = run(&["--list-formats"]);
+    assert_eq!(listed.status, 0);
+    let kinds: Vec<String> = listed
+        .stdout
+        .lines()
+        .skip_while(|l| !l.starts_with("kinds:"))
+        .skip(1)
+        .map(|l| l.trim().to_owned())
+        .filter(|l| !l.is_empty())
+        .collect();
+    assert!(!kinds.is_empty(), "no kinds listed:\n{}", listed.stdout);
+    for kind in &kinds {
+        let out = run(&["-k", kind, &path("haskell/Basic.hs")]);
+        assert_eq!(
+            out.status, 0,
+            "-k {kind} is listed by --list-formats but rejected: {}",
+            out.stderr
+        );
+    }
+    for kind in ["job", "step", "interface", "method", "const", "export", "declare"] {
+        assert!(kinds.iter().any(|k| k == kind), "{kind} is missing from {kinds:?}");
+    }
+}
+
+/// A TypeScript file is summarized by the `javascript` format, and `-k function`
+/// works on it.
+#[test]
+fn typescript_files_are_summarized_and_filterable() {
+    let out = run(&[&path("javascript/session.ts")]);
+    assert_eq!(out.status, 0, "stderr: {}", out.stderr);
+    assert!(
+        out.stdout.contains("(javascript)"),
+        "detection must claim .ts: {}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("SessionPool"), "{}", out.stdout);
+
+    let funcs = run(&["-k", "function", "-o", "labels", &path("javascript/session.ts")]);
+    assert_eq!(funcs.status, 0, "stderr: {}", funcs.stderr);
+    let labels: Vec<&str> = funcs
+        .stdout
+        .lines()
+        .filter_map(|l| l.split('\t').next())
+        .collect();
+    assert_eq!(
+        labels,
+        vec!["openSession", "closeSession", "record", "attach"],
+        "-k function must return exactly the function declarations"
+    );
+}
+
+/// `-x` on a TypeScript declaration returns its bytes, closing the loop the same
+/// way it does for Haskell.
+#[test]
+fn typescript_extraction_returns_the_declaration() {
+    let out = run(&["-x", "openSession", &path("javascript/session.ts")]);
+    assert_eq!(out.status, 0, "stderr: {}", out.stderr);
+    assert!(
+        out.stdout.starts_with("export async function openSession"),
+        "{:?}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("sessionCount += 1"), "{:?}", out.stdout);
 }
 
 // ------------------------------------------------------------- stdin

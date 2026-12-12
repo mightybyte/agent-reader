@@ -812,14 +812,13 @@ fn p12c_advertised_formats_are_resolvable() {
 /// filtered, and `-k <it>` fails as "unknown item kind". This is a
 /// user-visible contract: the two lists are the same list.
 ///
-/// # Known defect
+/// # History
 ///
-/// **Fails for `job` and `step`.** `main.rs::kind_from_str` and the
-/// `--list-formats` kind list both omit `ItemKind::Job` and `ItemKind::Step`,
-/// yet the Actions summarizers emit them. So `agr -k step run.log` exits 2 with
-/// "unknown item kind \"step\"" for an item the tool just told you about, and
-/// `-k job` does the same. Ignored until the two lists are unified.
-#[ignore = "defect: ItemKind::Job and ItemKind::Step are emitted but not listable"]
+/// This failed until `ItemKind::ALL` became the single list behind the CLI's
+/// `-k` parser, `--list-formats` and this test's `listable_kinds`. Before that
+/// there were three hand-maintained lists, and `job` and `step` — emitted by the
+/// Actions summarizers — were missing from two of them, so `agr -k step run.log`
+/// exited 2 with "unknown item kind" for an item the tool had just printed.
 #[test]
 fn p12b_every_emitted_kind_is_listable() {
     let listable = listable_kinds();
