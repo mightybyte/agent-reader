@@ -77,9 +77,12 @@ fn check(
             // line's end, so the requirement becomes the group's — the items on
             // that line must between them cover it. `tests/properties.rs` P2
             // records the same exception; this is the check on real files.
+            // Another item on the same line, compared by position rather than
+            // identity: `items` is borrowed immutably here, and two items on one
+            // line are distinct by construction (labels and spans both differ).
             let shared_line = summary.format == "json"
                 && summary.items.iter().any(|other| {
-                    std::ptr::eq(other, item) == false
+                    other.span != item.span
                         && other.first_line <= item.last_line
                         && item.last_line <= other.last_line
                 });

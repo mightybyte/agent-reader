@@ -261,6 +261,11 @@ fn comparable_kind(kind: ItemKind) -> bool {
             | ItemKind::Function
             | ItemKind::Variable
             | ItemKind::Namespace
+            // A JSON key and a sampled array element are the same unit: a named
+            // region of the document, which is what a section is for the
+            // fallback. Without them the JSON row measures zero items.
+            | ItemKind::Key
+            | ItemKind::Element
     )
 }
 
