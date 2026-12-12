@@ -198,14 +198,21 @@ impl Ctx<'_> {
                 }
                 None => {
                     let label = self.signature_label(sig);
-                    out.push(Decl::new(ItemKind::Signature, label, sig, 0));
+                    // To the end of the line, because nothing follows to absorb
+                    // the rest of it: `{ }: "a"` would otherwise report a line
+                    // its span does not contain.
+                    let span = Span::new(sig.start, end_of_line(mb, sig.end, mb.len()));
+                    out.push(Decl::new(ItemKind::Signature, label, span, 0));
                 }
             }
         }
 
         out.extend(self.includes());
         out.sort_by_key(|d| (d.span.start, d.span.end));
-        merge_inherits(out)
+        // Overlaps are resolved *after* merging: merging two `inherit` runs
+        // extends the span, and a partial overlap introduced by that extension
+        // is exactly as unrenderable as one written in the file.
+        drop_partial_overlaps(merge_inherits(out))
     }
 
     /// The label for a standalone argument set: its parameter names.
@@ -214,18 +221,33 @@ impl Ctx<'_> {
     /// for. Only reached when the file has no attribute to fold the signature
     /// into, since a folded one keeps the label of the item it describes.
     fn signature_label(&self, sig: Span) -> String {
-        let text = self.source.slice(sig);
+        // The masked text, not the source: a comment between two parameters
+        // (`{ pkgs, lib, # the NixOS config …\n  config }:`) would otherwise
+        // become part of a label, and a label with a newline in it splits the
+        // TSV outputs into two records.
+        let text = self.mask.masked().get(sig.start..sig.end).unwrap_or("");
         let inner = match (text.find('{'), text.find('}')) {
             (Some(open), Some(close)) if close > open => &text[open + 1..close],
             _ => text.trim_end_matches(':'),
         };
+        // The parameter *names*, not the bindings: `pkgs ? import nixpkgs { … }`
+        // is a default value, and it routinely spans several lines, so using it
+        // whole puts a newline in a label that `-o labels` prints as one record
+        // per line.
         let names: Vec<&str> = inner
             .split(',')
-            .map(str::trim)
+            .map(|s| s.split('?').next().unwrap_or(s).trim())
             .filter(|s| !s.is_empty() && *s != "...")
             .collect();
         if names.is_empty() {
-            truncate(&collapse(text), 80)
+            // A positional argument (`name:`, `default:`) has no parameter list
+            // to name, so the label is the parameter itself.
+            let head = collapse(inner);
+            if head.is_empty() {
+                truncate(&collapse(text), 80)
+            } else {
+                truncate(&head, 80)
+            }
         } else {
             truncate(&names.join(", "), 80)
         }
@@ -484,21 +506,19 @@ impl Ctx<'_> {
 
     // ---- includes ----
 
-    /// Every `import ./x.nix` in the file, one item per line.
+    /// Every `import ./x.nix` in the file, one item per occurrence.
     ///
-    /// Per *line* rather than per occurrence because two includes can share a
-    /// line (`[ (import ./a.nix) (import ./b.nix) ]`), and item spans must cover
-    /// their last line to the end — two such spans would partially overlap,
-    /// which `Summary` forbids. Grouping them keeps the pair addressable as one
-    /// region instead of inventing an overlap.
+    /// The span covers the include's line, because an item's span must contain
+    /// its last content line — the invariant `-x`, the line-number contract and
+    /// `cargo run --example invariants` all rest on it. A line holding an
+    /// include *and* unrelated structure (`callPackage (import ./common-meson.nix
+    /// ({ inherit lib; } // args)) { … }`) is then resolved by
+    /// [`drop_partial_overlaps`], which keeps the region that contains the
+    /// other one and drops the one that would straddle it.
     fn includes(&self) -> Vec<Decl> {
         let mb = self.mb;
         let end = mb.len();
         let mut out: Vec<Decl> = Vec::new();
-        // The line the last include was on. Two includes on one line must merge:
-        // their spans both run to the end of that line, so separate items would
-        // overlap partially.
-        let mut pending_line: Option<usize> = None;
         let mut i = 0;
         while i < end {
             if is_ident_start(mb[i]) && !(i > 0 && is_ident_byte(mb[i - 1])) {
@@ -507,31 +527,26 @@ impl Ctx<'_> {
                     // An `import` with nothing nameable after it (`import;` at
                     // end of file, only reachable in a broken file) contributes
                     // no item: a blank label cannot be selected.
-                    let Some(label) = self.include_label(after, end) else {
-                        i = after;
-                        continue;
-                    };
-                    let lb = line_begin(mb, i);
-                    let le = end_of_line(mb, i, end);
-                    match out.last_mut() {
-                        Some(prev) if pending_line == Some(lb) => {
-                            let joined = format!("{}, {}", prev.label, label);
-                            prev.label = truncate(&joined, 120);
-                            prev.span.end = prev.span.end.max(le);
+                    if let Some((label, _stop)) = self.include_ref(after, end) {
+                        // One item per *line*, spanning the whole line: an item's
+                        // span must contain its last content line, and two
+                        // includes on one line would then have overlapping spans
+                        // for no gain.
+                        let ls = line_begin(mb, i);
+                        let le = end_of_line(mb, i, end);
+                        match out.last_mut() {
+                            Some(prev) if prev.span.start >= ls => {
+                                let joined = format!("{}, {}", prev.label, label);
+                                prev.label = truncate(&joined, 120);
+                            }
+                            _ => out.push(Decl::new(
+                                ItemKind::Include,
+                                label,
+                                Span::new(ls, le),
+                                0,
+                            )),
                         }
-                        // The span starts at the line's first byte when only
-                        // indentation precedes the keyword, and at the keyword
-                        // otherwise: `x = import ./c.nix;` already has an item
-                        // covering the beginning of that line, and two items
-                        // sharing a span say less than one nested in the other.
-                        _ => out.push(Decl::new(
-                            ItemKind::Include,
-                            label,
-                            Span::new(line_start(mb, i), le),
-                            0,
-                        )),
                     }
-                    pending_line = Some(lb);
                 }
                 i = after;
                 continue;
@@ -541,52 +556,65 @@ impl Ctx<'_> {
         out
     }
 
-    /// The path an `import` names, if it names one directly.
+    /// The path an `import` names, and the offset just past it.
     ///
     /// Three forms, and all three are common: a search path (`<nixpkgs>`), a
     /// quoted string (`"./cfg.nix"`), and a Nix *path literal* (`./x.nix`).
     /// The last one is not a string, so the mask records no literal span for it
     /// and it has to be read as a bare token.
-    fn include_label(&self, from: usize, end: usize) -> Option<String> {
-        // `import (./x.nix)`, `import (pkgs.callPackage ./x.nix {})` and
-        // `import ./x.nix` are all the same include; only the first token
-        // inside any wrapping parentheses can be the path.
+    fn include_ref(&self, from: usize, end: usize) -> Option<(String, usize)> {
+        // `import (./x.nix)` and `import ./x.nix` are the same include.
         let mut i = skip_ws(self.mb, from, end);
         while self.mb.get(i) == Some(&b'(') {
             i = skip_ws(self.mb, i + 1, end);
         }
         if let Some(span) = self.literal_at(i) {
-            return Some(self.literal_text(span));
+            return Some((self.literal_text(span), span.end));
         }
-        // A search path: `import <nixpkgs>`.
-        if self.mb.get(i) == Some(&b'<') {
-            let close = self.mb[i..end].iter().position(|&b| b == b'>')? + i;
-            return Some(truncate(self.source.slice(Span::new(i, close + 1)).trim(), 100));
-        }
-        // A path literal. Ends at whitespace or at anything that cannot be part
-        // of a path, so `[ ./a.nix ./b.nix ]` yields one path per token.
-        // `import nixpkgs { }` — the include is the variable, and naming it is
-        // the difference between an item a reader can select and `<import>`.
-        if let Some((name, _)) = self.ident(i, end) {
-            return Some(name);
-        }
+        // A path literal, before the identifier test: `import ./x.nix` starts
+        // with a `.`, and a path ends at whitespace or at a bracket that closes
+        // the expression it sits in, so `[ ./a.nix ./b.nix ]` yields one path
+        // per token rather than one long one.
         if matches!(self.mb.get(i), Some(b'.') | Some(b'/')) {
             let mut j = i;
-            while j < end && self.mb[j].is_ascii() && !matches!(
-                self.mb[j],
-                b' ' | b'\t' | b'\n' | b'\r' | b';' | b')' | b']' | b'}' | b',' | b'(' | b'['
-                    | b'{' | b'"' | b'\''
-            ) {
+            while j < end
+                && self.mb[j].is_ascii()
+                && !matches!(
+                    self.mb[j],
+                    b' ' | b'\t'
+                        | b'\n'
+                        | b'\r'
+                        | b';'
+                        | b')'
+                        | b']'
+                        | b'}'
+                        | b','
+                        | b'('
+                        | b'['
+                        | b'{'
+                        | b'"'
+                        | b'\''
+                )
+            {
                 j += 1;
             }
             if j > i {
                 let raw = self.source.slice(Span::new(i, j));
-                if raw.contains('.') && raw != "." {
-                    return Some(truncate(raw, 100));
+                if raw != "." && raw != ".." {
+                    return Some((truncate(raw, 100), j));
                 }
             }
         }
-        None
+        // A search path: `import <nixpkgs>`.
+        if self.mb.get(i) == Some(&b'<') {
+            let close = self.mb[i..end].iter().position(|&b| b == b'>')? + i;
+            let raw = self.source.slice(Span::new(i, close + 1));
+            return Some((truncate(raw.trim(), 100), close + 1));
+        }
+        // `import nixpkgs { }` — the include is the variable, and naming it is
+        // the difference between an item a reader can select and `<import>`.
+        let (name, after) = self.ident(i, end)?;
+        Some((name, after))
     }
 
     // ---- names ----
@@ -656,10 +684,15 @@ impl Ctx<'_> {
     }
 
     /// A string literal without its delimiters.
+    ///
+    /// An empty name is kept as the quotes it was written with. `""` is a legal
+    /// attribute name — nixpkgs' own `doRename` tests use it — and stripping it
+    /// to nothing would produce an item that `-x`, `-o labels` and every
+    /// selector resolve to the empty string, which selects nothing.
     fn literal_text(&self, span: Span) -> String {
         let raw = self.source.slice(span);
         let t = raw.trim();
-        let t = t
+        let inner = t
             .strip_prefix("''")
             .and_then(|s| s.strip_suffix("''"))
             .or_else(|| {
@@ -667,7 +700,10 @@ impl Ctx<'_> {
                     .and_then(|s| s.strip_suffix('"'))
             })
             .unwrap_or(t);
-        truncate(&collapse(t), 100)
+        if inner.trim().is_empty() {
+            return truncate(t, 100);
+        }
+        truncate(&collapse(inner), 100)
     }
 
     // ---- scanning ----
@@ -805,6 +841,64 @@ impl Ctx<'_> {
     }
 }
 
+/// Drop items that would partially overlap another item, and exact duplicates.
+///
+/// Nesting is fine — a `let` binding inside the attribute that owns it is the
+/// point — but a *partial* overlap is not: two items would claim the same bytes
+/// with no parent/child relationship between them, and a consumer walking the
+/// spans in order could not say which one a byte belongs to.
+///
+/// The situation arises from one real shape, in nixpkgs:
+///
+/// ```nix
+/// nixDependencies.callPackage (import ./common-meson.nix ({ inherit lib fetchFromGitHub; } // args)) {
+/// ```
+///
+/// An include and an `inherit` on one line. Both are genuine, and both spans
+/// have to reach that line's end, so neither contains the other. The include is
+/// dropped: the `inherit` is inside the enclosing attribute either way, so a
+/// reader loses nothing they could not reach, whereas dropping the `inherit`
+/// would hide three names.
+///
+/// Longest first, so the region that *contains* the other wins. Input order is
+/// restored at the end, because item order is file order.
+fn drop_partial_overlaps(decls: Vec<Decl>) -> Vec<Decl> {
+    let mut order: Vec<usize> = (0..decls.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (x, y) = (&decls[a], &decls[b]);
+        y.span
+            .len()
+            .cmp(&x.span.len())
+            .then(x.span.start.cmp(&y.span.start))
+    });
+
+    let mut kept: Vec<usize> = Vec::with_capacity(decls.len());
+    for idx in order {
+        let span = decls[idx].span;
+        let clashes = kept.iter().any(|&k| {
+            let other = decls[k].span;
+            let overlaps = span.start < other.end && other.start < span.end;
+            if !overlaps {
+                return false;
+            }
+            // Nesting is fine, and an identical span is the degenerate case of
+            // it — both items describe the same line and either can stand for
+            // the other. Only a *partial* overlap is a defect.
+            let nested = (other.start <= span.start && span.end <= other.end)
+                || (span.start <= other.start && other.end <= span.end);
+            !nested
+        });
+        if !clashes {
+            kept.push(idx);
+        }
+    }
+    kept.sort_unstable();
+    let mut slots: Vec<Option<Decl>> = decls.into_iter().map(Some).collect();
+    kept.into_iter()
+        .filter_map(|i| slots.get_mut(i).and_then(Option::take))
+        .collect()
+}
+
 /// Collapse consecutive `inherit` runs into one item each, as the Haskell
 /// summarizer does for its import section.
 ///
@@ -897,10 +991,10 @@ fn line_start(mb: &[u8], i: usize) -> usize {
 
 /// Byte offset of the first byte of `i`'s line, whatever precedes it.
 ///
-/// Unlike [`line_start`], this backs up over real content too, so two items on
-/// one line report the same value — which is how [`Ctx::includes`] notices that
-/// they must merge. It is only ever used as a grouping key, never as a span
-/// start.
+/// [`line_start`] deliberately stops at anything but indentation, because a span
+/// must not begin mid-statement. Grouping needs the other answer: two items on
+/// one line are on one line even when neither starts it, and an include's span
+/// runs to the true line begin so that the line it names is inside it.
 fn line_begin(mb: &[u8], i: usize) -> usize {
     let mut j = i;
     while j > 0 && mb[j - 1] != b'\n' {
@@ -1110,14 +1204,21 @@ mod tests {
     }
 
     #[test]
-    fn two_includes_on_one_line_are_one_item() {
-        // Two spans that both ended at end-of-line would partially overlap,
-        // which the crate forbids; grouping keeps the pair addressable.
+    fn two_includes_on_one_line_are_one_line_wide_item() {
+        // Item spans are line-aligned, so two includes on one line have the
+        // same span. One item says what the line does; two items with one span
+        // would just say it twice.
         let src = "{\n  x = [ (import ./a.nix) (import ./b.nix) ];\n}\n";
         let all = decls(src);
         let includes: Vec<&Decl> = all.iter().filter(|d| d.kind == ItemKind::Include).collect();
         assert_eq!(includes.len(), 1);
         assert_eq!(includes[0].label, "./a.nix, ./b.nix");
+        let attr = all.iter().find(|d| d.kind == ItemKind::Attr).unwrap();
+        assert!(
+            includes[0].span.start >= attr.span.start
+                && includes[0].span.end <= attr.span.end,
+            "an include on a line inside an attribute is nested in it"
+        );
     }
 
     #[test]
