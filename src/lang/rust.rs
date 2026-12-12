@@ -334,7 +334,14 @@ fn item_head(mb: &[u8], p: usize, end: usize) -> Scan {
             // `unsafe impl`, `async fn`, `default fn`, `auto trait`,
             // `extern "C" fn`. The ABI string is blanked, so skipping
             // whitespace walks over it.
-            b"unsafe" | b"async" | b"default" | b"auto" | b"extern" => q = after,
+            //
+            // `extern` is only consumed when a `fn` follows it. `extern "C"
+            // { … }` is an FFI *block*, not a modifier on the item below it, and
+            // eating the keyword unconditionally leaves its `{` to be read as
+            // the next token — which makes every `fn` inside the block a
+            // top-level item. See [`extern_fn`].
+            b"unsafe" | b"async" | b"default" | b"auto" => q = after,
+            b"extern" if extern_fn(mb, after, end) => q = after,
             // `const fn` is a function. Any other `const` is the declaration this
             // item is about, so it must not be consumed here.
             b"const" => match word_at(mb, skip_spaces(mb, after, end), end) {
@@ -397,6 +404,20 @@ fn item_head(mb: &[u8], p: usize, end: usize) -> Scan {
         Some(head) => Scan::Decl(head),
         None => Scan::Skip(skip_item(mb, q, end)),
     }
+}
+
+/// Does an `extern` keyword introduce a function rather than an FFI block?
+///
+/// Distinguishing the two is the difference between summarising a module and
+/// summarising the inside of a C header: `extern "C" { fn f(); }` holds items
+/// that are not module structure, while `extern "C" fn f() {}` is one item.
+/// The ABI string is blanked by the mask, so the test looks past it for `fn`.
+fn extern_fn(mb: &[u8], after: usize, end: usize) -> bool {
+    // The ABI name is a string literal, which the mask turned into spaces, so
+    // skipping whitespace lands on the next real word: `fn` (or `unsafe fn`) in
+    // the function form, and `{` in the block form.
+    let p = skip_spaces(mb, after, end);
+    matches!(word_at(mb, p, end), b"fn" | b"unsafe")
 }
 
 /// How an item's text ends.
@@ -1148,6 +1169,25 @@ fn real() {}
             summary_labels(src),
             vec!["real"],
             "nothing inside an unknown item may become a top-level item"
+        );
+    }
+
+    #[test]
+    fn an_unsafe_extern_block_is_skipped_too() {
+        // `unsafe` must not be consumed as a plain modifier here: doing so leaves
+        // `extern` to be eaten by the next iteration and the block's `{` to be
+        // read as the item below, which turns every FFI `fn` into a top-level
+        // item. Found on real code (`getrandom/src/backends/wasi_p1.rs`).
+        let src = "unsafe extern \"C\" {\n    fn random_get(arg0: i32) -> i32;\n}\nfn real() {}\n";
+        assert_eq!(summary_labels(src), vec!["real"]);
+    }
+
+    #[test]
+    fn an_extern_fn_is_a_function_not_a_block() {
+        // The other side of the same test: `extern "C" fn` *is* an item.
+        assert_eq!(
+            one("pub unsafe extern \"C\" fn real() {}"),
+            ("function".to_owned(), "real".to_owned())
         );
     }
 
