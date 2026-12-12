@@ -384,6 +384,50 @@ of them touching tests".
 Cheapest item on the list: the format is already structured, so this is pattern
 matching, not scanning — roughly 150 lines.
 
+**Landed.** Format name `diff`, in `src/lang/diff.rs`; items as specified, plus
+`rename`, `mode` and `binary` as kinds of their own so a file with no hunks at all
+is still legible. A `file` item's span covers its section, so its hunks nest inside
+it and `-x path` returns the whole file's diff. Hunks carry `extras.at`, the
+new-file range in git's notation (`45,7`), because a label is a name and a name is
+not an address for `git log -L`.
+
+The acceptance measurement, on the corpus of **190 real diff/patch files** under
+`~/code` (120,867 lines):
+
+| | diff | `text` fallback |
+| --- | ---: | ---: |
+| items | 2,811 (870 `file`, 1,648 `hunk`) | 1,896 |
+| lines per item | **43.0** | 63.7 |
+| lines per named unit | 73.3 per hunk | **66.6 per unnamed section** |
+
+The third row is the honest reading: the fallback produces *fewer* items than
+there are hunks, so it is not "more tokens for less information" here — it is
+regions that are 66.6 lines long on average, labelled with whatever their first
+line happened to be. The 1,495-line review file the numbers above describe is the
+closest real analogue to the issue's 1,558-line example: **10 files, 40 hunks, 4
+of them under `test/`**, against **44.0 lines per unnamed section** from the
+fallback. The issue predicted 9 files / 41 hunks on its own file; that file is not
+on this machine, so this is a comparable shape rather than the same measurement.
+
+Correctness is checked against an independent count rather than against the parser
+alone: across all 190 files the summarizer reports **1,648 hunk items for 1,648
+`@@` lines** and **870 file items for 867 `diff --git` headers** (the 3 extra are
+non-git patches that use a bare `---`/`+++` pair). `cargo run --example
+invariants` over the same 190 files: **0 span violations**.
+
+The hazards the issue names are each a test in `src/lang/diff.rs` and a case in
+`tests/fixtures/diff/hostile.diff`: a `@@` context containing `@@`, `+++`/`---`
+read as content, added lines containing `diff --git` or `@@`, `\ No newline at
+end of file`, binary and mode-only diffs with no hunks, and a hunk body mentioning
+`diff --git` in an added doc line. Hunk extents come from the header's own counts,
+which is what makes that last one not start a new file.
+
+`git format-patch` headers are deliberately not itemised — the `From:`/`Subject:`/
+diffstat preamble is prose, and a `subject` kind would be an unfilterable item in
+every patch's summary. Nothing is misparsed: `---` alone is the mail separator,
+`--- ` with a trailing space is a file header, and a `--- a/x` pair quoted in a
+commit message must be indented to survive mail transport.
+
 ### Phase 5 — Shell
 
 **1.0% of reads, 852 files / 6 MB, median 160 lines.** Do not let the low read

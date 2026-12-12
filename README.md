@@ -52,6 +52,7 @@ ci.log (ci-log) 545210 lines, 5 items
 | `ci-log` | `.log`, `.out`, `.txt`, content | errors, warnings, test failures, sections, notes |
 | `javascript` | `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts` | interfaces, type aliases, enums, classes and their methods, functions, module-level `const`/`let`/`var`, namespaces, ambient `declare` blocks, `export` re-exports, the import block |
 | `markdown` | `.md`, `.markdown`, `.mdx`, content | headings |
+| `diff` | `.diff`, `.patch`, content | files, hunks, renames, mode changes, binary files |
 
 Detection is extension first, then content sniffing, so extension-less logs and
 misnamed files still work.
@@ -118,6 +119,81 @@ format, not just the Actions ones — a flag that some summarizers silently
 ignore is worse than no flag.
 
 `SummaryOptions::failures_only` is the library equivalent.
+
+## Diffs and patches
+
+A code review is a diff, and a diff is the one format here that is already
+structured — so this is pattern matching, not scanning. One `file` item per
+`diff --git` (or bare `---`/`+++` pair) labelled with the **path**, one `hunk`
+item per `@@` block labelled with the **function context**, and rename, mode and
+binary headers as items of their own.
+
+```
+$ agr review-729db8e..949aea4.diff
+review-729db8e..949aea4.diff (diff) 1496 lines, 51 items
+  added=265  binary=0  files=10  hunks=40  mode_changes=1  removed=122  renames=0
+  [40 hunk, 10 file, 1 mode]
+
+-- file
+   21-46  pureclaw.cabal
+-- hunk
+   25-46  library
+-- file
+   47-94  src/PureClaw/Harness/ClaudeCode.hs
+-- hunk
+   51-72  mkClaudeCodeHarnessWith deps policy th session windowName _windowIdx mWorkDir ex
+   73-94  adoptValidated deps reg th sessionsDir session mWindowIndex windowName = do
+...
+-- file
+  801-826  test/Frontend/APISpec.hs
+```
+
+`agr -k file review.diff` is the "which files did this review touch" query, and
+the test-touching ones are identifiable from the label alone — four `test/` paths
+in the ten above. The `text` fallback on the same file reports **44.0 lines per
+unnamed section**, labelled with whatever its first line happened to be.
+
+Per-file and per-hunk counts are in `extras`:
+
+```json
+{ "kind": "file", "label": "src/parser.rs", "extras": { "hunks": "2", "added": "7", "removed": "1" } }
+{ "kind": "hunk", "label": "impl Parser {",   "extras": { "at": "45,7", "added": "1", "removed": "1" } }
+```
+
+`at` is the hunk's new-file range in git's notation, because a label is a *name*
+and a name is not an address: `git log -L 45,7:src/parser.rs` needs the range.
+
+`-x src/parser.rs` returns that file's whole diff, headers included, because a
+file item's span covers its section and its hunks nest inside it.
+
+### What a naive implementation gets wrong
+
+The format looks trivial and is not. `src/lang/diff.rs` documents each case;
+the ones that actually bite:
+
+- **`+++`/`---` are headers, not content.** Read as `+`/`-` lines they inflate a
+  hunk's counts by one at each end.
+- **A hunk body can contain anything**, including a line that reads
+  `diff --git a/x b/x` — an added doc line showing someone what a diff looks
+  like. So the body's extent comes from the `@@` header's own counts and never
+  from recognising header-shaped lines.
+- **A hunk's context can contain `@@`.** Only a run of `@` as long as the opening
+  one closes the header, so `@@ -1,3 +1,4 @@ def f(): # @@` labels the hunk
+  `def f(): # @@`.
+- **`\ No newline at end of file` is not content.** It carries no prefix and
+  counts against nothing, but it does belong to the hunk it follows.
+- **Binary and mode-only diffs have no hunks**, and neither do renames — which is
+  why they need items of their own rather than a `file` line with nothing under
+  it. A base85 payload line can begin with `+`, so it is not read as content
+  either.
+
+A **`git format-patch`** file is an email, and its `From:`/`Subject:`/diffstat
+preamble is not itemised: it is prose, and the tool has no vocabulary for "how
+much of an email to summarize". The preamble is simply bytes before the first
+item. Nothing is misparsed — `---` alone is the mail separator and `--- ` with a
+trailing space is a file header — and a `--- a/x` pair quoted inside a commit
+message has to be indented to survive the mail transport, so it is not a header
+either.
 
 ## The item model
 
@@ -485,6 +561,7 @@ src/
   select.rs       selector parsing and byte extraction
   walk.rs         directory walking
   lang/
+    diff.rs       unified diff / patch: files and hunks
     haskell.rs    top-level declarations
     javascript.rs TypeScript / JavaScript declarations
     gha.rs        GitHub Actions run / job logs

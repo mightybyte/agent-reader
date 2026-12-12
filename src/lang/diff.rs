@@ -257,10 +257,8 @@ impl Section {
     /// and a deleted file's new side are both null, and in each case the other
     /// side is the answer.
     fn label(&self) -> String {
-        for candidate in [&self.new_path, &self.old_path] {
-            if let Some(path) = candidate {
-                return path.clone();
-            }
+        if let Some(path) = self.new_path.as_ref().or(self.old_path.as_ref()) {
+            return path.clone();
         }
         if let Some(label) = &self.index_label {
             return label.clone();
