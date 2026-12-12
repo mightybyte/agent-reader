@@ -164,6 +164,7 @@ impl Mask {
                 .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
             pragmas,
             literals: Vec::new(),
+            trivia: Vec::new(),
         }
     }
 
@@ -173,12 +174,18 @@ impl Mask {
             masked: text.to_owned(),
             pragmas: Vec::new(),
             literals: Vec::new(),
+            trivia: Vec::new(),
         }
     }
 
     /// Mask for JavaScript and TypeScript, optionally with JSX.
     pub fn javascript(text: &str, jsx: bool) -> Mask {
         javascript_mask(text, jsx)
+    }
+
+    /// Mask for Rust source.
+    pub fn rust(text: &str) -> Mask {
+        rust_mask(text)
     }
 }
 
@@ -641,6 +648,7 @@ fn javascript_mask(text: &str, jsx: bool) -> Mask {
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
         pragmas: Vec::new(),
         literals,
+        trivia: Vec::new(),
     }
 }
 
@@ -835,9 +843,334 @@ fn unblank(out: &mut [u8], src: &[u8], start: usize, end: usize) {
     }
 }
 
+// ---- Rust masking ----
+
+/// Mask for Rust source: `//`, nested `/* */`, strings, raw strings, and the
+/// char-literal / lifetime ambiguity.
+///
+/// Rust is lexically gentler than C in one respect and harder in three:
+///
+/// * **Block comments nest.** `/* a /* b */ c */` is one comment, unlike C. A
+///   non-nesting scanner stops at the inner `*/` and then reads ` c */` as
+///   code, which is exactly where a doc example like `impl Foo for Bar` lives.
+/// * **Raw strings have a hash count.** `r"…"` ends at the next `"`, but
+///   `r#"…"#` ends only at `"#`, and `br##"…"##` at `"##`. Treating `r#"` as a
+///   plain string ends the literal at the first `"` inside it, which in practice
+///   is the first doc example's quote — after which the remainder is scanned as
+///   code. And the count is not always non-zero: `r#"…"#` and `r"…"` are
+///   different literals, so the count has to be *read*, not assumed.
+/// * **`'` is a char literal or a lifetime.** `'a'` is a literal and is
+///   blanked; `'a` in `&'a str` is a lifetime and must survive. This is the same
+///   trap class as Haskell primes, and it is solved the same way: look for the
+///   closing quote before deciding. A lifetime has no `'` two bytes on, so
+///   `&'a str` and `Foo<'_>` cannot be mistaken for literals — while `'a'`,
+///   `'\n'` and `'🙂'` all can.
+///
+/// Nothing else is special-cased. Generic parameters (`Vec<Option<T>>`) and
+/// comparison operators both stay in the masked text and are told apart by the
+/// summarizer, which has the declaration grammar needed to do it. Blanking is
+/// the unrecoverable direction: a `>` inside a blanked region cannot be counted.
+fn rust_mask(text: &str) -> Mask {
+    let src = text.as_bytes();
+    let n = src.len();
+    let mut out = src.to_vec();
+    let mut literals: Vec<Span> = Vec::new();
+    let mut i = 0usize;
+
+    while i < n {
+        // A literal prefix (`r`, `b`, `c`, `br`) is only a prefix at a token
+        // boundary, which `rust_literal_at` checks. A bare `'` never is one.
+        if let Some((start, end, kind)) = rust_literal_at(src, i) {
+            blank(&mut out, start, end);
+            literals.push(Span::new(start, end));
+            debug_assert!(matches!(kind, RustLiteral::Quoted | RustLiteral::Raw));
+            i = end.max(i + 1);
+            continue;
+        }
+        match src[i] {
+            b'/' if i + 1 < n && src[i + 1] == b'/' => {
+                let start = i;
+                while i < n && src[i] != b'\n' {
+                    i += 1;
+                }
+                blank(&mut out, start, i);
+            }
+            b'/' if i + 1 < n && src[i + 1] == b'*' => {
+                // Nested: `/* /* */ */` is one comment. The depth count is the
+                // whole difference from C, and getting it wrong leaves the tail
+                // of a commented-out doc example being scanned as code.
+                let start = i;
+                let mut depth = 1usize;
+                i += 2;
+                while i < n {
+                    if src[i] == b'/' && i + 1 < n && src[i + 1] == b'*' {
+                        depth += 1;
+                        i += 2;
+                    } else if src[i] == b'*' && i + 1 < n && src[i + 1] == b'/' {
+                        depth -= 1;
+                        i += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+                blank(&mut out, start, i);
+            }
+            b'\'' => match rust_char_end(src, i) {
+                Some(end) => {
+                    blank(&mut out, i, end);
+                    i = end;
+                }
+                // A lifetime or a loop label: real code, kept.
+                None => i += 1,
+            },
+            _ => i += 1,
+        }
+    }
+
+    literals.sort();
+    Mask {
+        masked: String::from_utf8(out)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+        pragmas: Vec::new(),
+        literals,
+        trivia: Vec::new(),
+    }
+}
+
+/// Which flavour of literal a Rust span is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum RustLiteral {
+    /// `"…"` and its `b` / `c` prefixed forms.
+    Quoted,
+    /// `r"…"`, `r#"…"#`, `br##"…"##`.
+    Raw,
+}
+
+/// The string literal starting at `i`, if one does.
+///
+/// Returns the span and its flavour. The prefix recognition is the load-bearing
+/// part: `r"#"` is a raw string whose hash count is *zero*, so it ends at the
+/// next `"` — a scanner that saw `r#` and demanded `"#` would blank the rest of
+/// the file.
+fn rust_literal_at(src: &[u8], i: usize) -> Option<(usize, usize, RustLiteral)> {
+    let n = src.len();
+    // A prefix only counts at a token boundary: `attr`, `char` and `bytes` all
+    // contain the prefix letters, and none of them opens a literal.
+    if i > 0 && is_ident_byte(src[i - 1]) {
+        return None;
+    }
+    let mut j = i;
+    match src.get(j) {
+        Some(b'b') | Some(b'c') => match src.get(j + 1) {
+            // `br"…"` / `cr"…"` continue into the raw path below.
+            Some(b'r') => j += 1,
+            // `b"…"` / `c"…"` are ordinary quoted strings.
+            Some(b'"') => j += 1,
+            // `b'a'` is a byte literal, which the char path owns; anything else
+            // is just an identifier beginning with `b` or `c`.
+            _ => return None,
+        },
+        _ => {}
+    }
+
+    if src.get(j) == Some(&b'r') {
+        let mut k = j + 1;
+        // The hash count decides the terminator, so it is read, not assumed.
+        let mut hashes = 0usize;
+        while src.get(k) == Some(&b'#') {
+            hashes += 1;
+            k += 1;
+        }
+        if src.get(k) != Some(&b'"') {
+            // Not a raw string after all: `r`, `r#ty`, a lone `br` at the end of
+            // a token.
+            return None;
+        }
+        let body = k + 1;
+        let mut p = body;
+        while p < n {
+            if src[p] != b'"' {
+                p += 1;
+                continue;
+            }
+            let mut h = 0usize;
+            while h < hashes && src.get(p + 1 + h) == Some(&b'#') {
+                h += 1;
+            }
+            if h == hashes {
+                return Some((i, p + 1 + hashes, RustLiteral::Raw));
+            }
+            // Too few hashes: this `"` is content, not the terminator.
+            p += 1 + h;
+        }
+        // Unterminated. A raw string may legally contain newlines and offers no
+        // recovery point, so there is nowhere else to stop.
+        return Some((i, n, RustLiteral::Raw));
+    }
+
+    if src.get(j) != Some(&b'"') {
+        return None;
+    }
+    let mut p = j + 1;
+    while p < n {
+        match src[p] {
+            b'\\' => p = (p + 2).min(n),
+            b'"' => return Some((i, p + 1, RustLiteral::Quoted)),
+            // A real Rust string may contain newlines, but an unterminated one
+            // would blank the rest of the file. Stopping at the line end loses a
+            // line rather than a module, which is the direction to fail in.
+            b'\n' => return Some((i, p, RustLiteral::Quoted)),
+            _ => p += 1,
+        }
+    }
+    Some((i, n, RustLiteral::Quoted))
+}
+
+/// End offset of the char literal at `i`, or `None` when it is a lifetime.
+///
+/// The `'a` ambiguity from the issue, resolved the way Haskell primes are: a
+/// char literal is *closed*. `'a'` has a quote two bytes on; `&'a str` does not,
+/// and neither does `'_` in `Foo<'_>`. Looking for the closing quote is enough
+/// to tell them apart without any grammar.
+///
+/// Three shapes, in the order they are tried: an escape (`'\n'`, `'\''`,
+/// `'\u{1F600}'`), a single ASCII byte (`'a'`, `'.'`), and one multi-byte scalar
+/// (`'é'`, `'🙂'`).
+fn rust_char_end(src: &[u8], i: usize) -> Option<usize> {
+    let n = src.len();
+    match src.get(i + 1).copied() {
+        Some(b'\\') => {
+            // An escape sequence, then a quote. Bounded so a stray backslash
+            // cannot scan far; a real escape is short even in its `\u{…}` form.
+            let limit = n.min(i + 12);
+            let mut j = i + 2;
+            while j < limit {
+                match src[j] {
+                    b'\'' => return Some(j + 1),
+                    // An escape cannot cross a newline, so an unterminated one
+                    // is lifetime-shaped and stays as code.
+                    b'\n' => return None,
+                    _ => j += 1,
+                }
+            }
+            None
+        }
+        Some(first) if first < 0x80 => {
+            // One byte, then the closing quote. `'\''` reaches here only
+            // through the escape branch above, so a bare `'''` is not a literal.
+            if first != b'\n' && src.get(i + 2) == Some(&b'\'') {
+                Some(i + 3)
+            } else {
+                None
+            }
+        }
+        Some(first) => {
+            // One multi-byte scalar, then the closing quote. `utf8_len` gives
+            // the sequence length, so the quote is at a known offset rather than
+            // searched for — `'é'` is three bytes of char, and searching for the
+            // next `'` would walk into the following lifetime.
+            let after = i + 1 + utf8_len(first);
+            if after < n && src[after] == b'\'' {
+                Some(after + 1)
+            } else {
+                None
+            }
+        }
+        None => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ---- Rust ----
+
+    #[test]
+    fn rust_masks_line_and_nested_block_comments() {
+        let src = "// fn fake() {}\n/* outer /* inner impl X for Y */ still */\nfn real() {}\n";
+        let m = Mask::rust(src);
+        assert!(!m.masked().contains("fake"), "{}", m.masked());
+        // The nesting rule: a non-nesting scanner stops at the inner `*/` and
+        // leaves ` still */` behind, which is exactly where a doc example sits.
+        assert!(!m.masked().contains("inner"), "{}", m.masked());
+        assert!(!m.masked().contains("still"), "{}", m.masked());
+        assert!(m.masked().contains("fn real"), "{}", m.masked());
+        assert_eq!(m.masked().len(), src.len(), "masking must preserve length");
+    }
+
+    #[test]
+    fn rust_masks_raw_strings_by_hash_count() {
+        // The hash count decides the terminator. `r#"…"#` must not end at the
+        // first `"` inside it, and `r"…"` must not demand a `#` that is not
+        // there.
+        let src = "let a = r#\"struct Fake { x: \" }\"#;\nlet b = br##\"fn AlsoFake \"##;\nlet c = r\"fn PlainFake\";\nfn real() {}\n";
+        let m = Mask::rust(src);
+        for fake in ["Fake", "AlsoFake", "PlainFake"] {
+            assert!(!m.masked().contains(fake), "{fake} leaked: {}", m.masked());
+        }
+        assert!(m.masked().contains("fn real"), "{}", m.masked());
+        assert_eq!(m.literals().len(), 3);
+    }
+
+    #[test]
+    fn rust_raw_string_with_zero_hashes() {
+        // `r"#"` is a raw string containing one hash, not a hash-prefixed
+        // literal. A scanner that treats `r#` as the prefix blanks the file.
+        let src = "let s = r\"#\";\nfn real() {}\n";
+        let m = Mask::rust(src);
+        assert!(m.masked().contains("fn real"), "{}", m.masked());
+    }
+
+    #[test]
+    fn rust_char_literal_versus_lifetime() {
+        // The issue's `'a` trap, the same class as Haskell primes.
+        let src = "fn f<'a>(x: &'a str) -> char { 'q' }\nfn g(c: char) -> bool { c == '\\n' }\n";
+        let m = Mask::rust(src);
+        assert!(m.masked().contains("'a"), "lifetimes must survive: {}", m.masked());
+        assert!(!m.masked().contains("'q'"), "{}", m.masked());
+        assert!(!m.masked().contains("'\\n'"), "{}", m.masked());
+        assert!(m.masked().contains("fn f"), "{}", m.masked());
+        assert!(m.masked().contains("fn g"), "{}", m.masked());
+    }
+
+    #[test]
+    fn rust_char_literal_versus_label() {
+        // `'outer: loop` is a loop label, not a char literal.
+        let src = "'outer: loop { break 'outer; }\nfn real() {}\n";
+        let m = Mask::rust(src);
+        assert!(m.masked().contains("'outer"), "{}", m.masked());
+        assert!(m.masked().contains("fn real"), "{}", m.masked());
+    }
+
+    #[test]
+    fn rust_multibyte_char_literal_is_masked() {
+        let src = "let e = 'é';\nlet s = '🙂';\nfn real() {}\n";
+        let m = Mask::rust(src);
+        assert!(!m.masked().contains("'é'"), "{}", m.masked());
+        assert!(!m.masked().contains("'🙂'"), "{}", m.masked());
+        assert!(m.masked().contains("fn real"), "{}", m.masked());
+    }
+
+    #[test]
+    fn rust_identifiers_ending_in_r_are_not_raw_strings() {
+        // `char` ends in `r`, `attr` contains `r`: neither opens a literal.
+        let src = "fn f(attr: char) {}\nfn real() {}\n";
+        let m = Mask::rust(src);
+        assert!(m.masked().contains("fn f(attr: char)"), "{}", m.masked());
+        assert!(m.masked().contains("fn real"), "{}", m.masked());
+    }
+
+    #[test]
+    fn rust_literal_spans_are_recorded() {
+        let src = "use crate::x;\nconst A: &str = \"hello\";\n";
+        let m = Mask::rust(src);
+        assert_eq!(m.literals().len(), 1);
+        assert_eq!(&src[m.literals()[0].start..m.literals()[0].end], "\"hello\"");
+    }
 
     // ---- JavaScript / TypeScript ----
 
