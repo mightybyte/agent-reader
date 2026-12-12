@@ -75,6 +75,34 @@ fn a_flake_reports_its_top_level_attributes() {
     }
 }
 
+/// **Every name the issue lists is an item.**
+///
+/// The issue names both shapes: `inputs.*` (the leaves of a nested set) and
+/// `packages`, `devShells` (attributes of the result set). A nested set
+/// therefore reports its container *and* its flattened members — one item per
+/// name the issue asks for, at the cost of one extra item per nested set. The
+/// alternative, flattening without the container, drops `inputs` itself; the
+/// alternative in the other direction stops at the container and drops
+/// `inputs.nixpkgs.url`. Both are cheaper in item count and both fail the
+/// acceptance criterion, so the density cost is stated rather than optimised
+/// away.
+#[test]
+fn every_name_the_issue_lists_is_an_item() {
+    let (summary, _) = summarize_default("nix/flake.nix");
+    let labels: Vec<&str> = summary.items.iter().map(|i| i.label.as_str()).collect();
+    for expected in [
+        "description",
+        "inputs",
+        "inputs.nixpkgs.url",
+        "inputs.flake-utils.url",
+        "outputs",
+        "packages.default",
+        "devShells.default",
+    ] {
+        assert!(labels.contains(&expected), "{expected:?} missing from {labels:?}");
+    }
+}
+
 /// The bodies are *not* itemized, which is the failure the issue describes.
 ///
 /// A `text` summary of the same file splits it on blank lines inside the values,
