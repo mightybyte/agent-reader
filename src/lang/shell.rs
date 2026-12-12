@@ -348,7 +348,7 @@ impl Scanner {
                 }
             }
 
-            for word in shell_words(&line.masked) {
+            for word in command_words(&line.masked) {
                 match word {
                     "if" | "while" | "until" | "for" | "select" => keywords += 1,
                     // `case` opens a case *and* a keyword block; `esac` closes
@@ -448,7 +448,7 @@ impl Scanner {
         }
         let body = self.lines[i].original.trim_start().trim_start_matches('#');
         let body = body.trim_end();
-        if !is_delimited_banner(body) && !(looks_like_heading(body) && self.stands_alone(i)) {
+        if !(is_delimited_banner(body) || looks_like_heading(body) && self.stands_alone(i)) {
             return None;
         }
         let title = collapse(&strip_banner_edging(body));
@@ -478,15 +478,15 @@ impl Scanner {
     /// than by code — a 668-line script produced 19 banners that were really the
     /// lines of two explanatory headers.
     ///
-    /// The second is that code must follow closely. A banner introduces the
-    /// region under it; a comment block that runs to the end of the file, or into
-    /// another blank line and another comment, is prose.
+    /// The second is that code must follow at some point. A comment block that
+    /// runs to the end of the file introduces nothing; one that explains the
+    /// section before the code arrives still does, which is why the test looks
+    /// past further comments rather than demanding code on the next line.
     fn stands_alone(&self, i: usize) -> bool {
         let first_of_block = i == 0 || self.lines[i - 1].kind != LineKind::Comment;
         let followed_by_code = self.lines[i + 1..]
             .iter()
-            .find(|l| l.kind != LineKind::Blank)
-            .is_some_and(|l| l.kind == LineKind::Code);
+            .any(|l| l.kind == LineKind::Code);
         first_of_block && followed_by_code
     }
 
@@ -594,25 +594,70 @@ fn is_include(text: &str) -> bool {
 }
 
 /// The path an include names, for the group's label.
+///
+/// Quotes are stripped, and a path built by a command substitution keeps the
+/// substitution whole: `"$(dirname "$0")/lib/common.sh"` labels as
+/// `$(dirname "$0")/lib/common.sh`, which is what the line says. Splitting on
+/// whitespace alone took just `$(dirname` — the most informative part of the
+/// label, and the half that identifies nothing.
 fn include_target(text: &str) -> String {
     let head = text.trim_start();
     let rest = head
         .strip_prefix("source")
         .or_else(|| head.strip_prefix('.'))
-        .unwrap_or(head);
-    let word = rest.trim_start().split_whitespace().next().unwrap_or("");
-    let path = word.trim_matches(|c| c == '"' || c == '\'');
-    if path.is_empty() {
-        collapse(rest)
+        .unwrap_or(head)
+        .trim_start();
+    // A redirection or a `;` ends the operand.
+    let word: String = rest
+        .chars()
+        .take_while(|c| !matches!(c, ';' | '|' | '&' | '>' | '<'))
+        .collect();
+    let word = word.trim();
+    let unquoted = word.trim_matches(|c| c == '"' || c == '\'');
+    if unquoted.is_empty() {
+        collapse(word)
     } else {
-        path.to_owned()
+        collapse(unquoted)
     }
 }
 
-/// Split a masked line into shell words, for keyword counting.
-fn shell_words(line: &str) -> impl Iterator<Item = &str> {
-    line.split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')'))
-        .filter(|w| !w.is_empty())
+/// The words on a line that sit in **command position**: the first word of each
+/// `;`/`&&`/`||`/`|`-separated segment.
+///
+/// Reserved words are only reserved in that position, and scanning a whole line
+/// for them is wrong in the direction that silently corrupts the grouping:
+/// `echo done` contains `done`, which closed a keyword block that was never
+/// opened, so the `if` it sat inside looked finished and its run was split at the
+/// next blank line — exactly the over-segmentation this summarizer exists to
+/// remove. `echo fi`, `echo esac` and a `for f in if while do` loop body do the
+/// same.
+///
+/// A leading `!` or a variable assignment before the keyword is stepped over, so
+/// `! if …` and `x=1 if …` still count. Assignment detection is deliberately
+/// shallow — a word is an assignment when it contains `=` before any quote — since
+/// anything cleverer needs the expansion the masker deliberately left visible.
+fn command_words(line: &str) -> impl Iterator<Item = &str> {
+    line.split([';', '&', '|', '('])
+        .flat_map(|segment| {
+            let segment = segment.trim();
+            let first = segment
+                .split_whitespace()
+                .find(|w| *w != "!" && !is_assignment(w))?;
+            Some(first)
+        })
+}
+
+/// Is this word a variable assignment (`x=1`, `PATH=/usr/bin:$PATH`)?
+fn is_assignment(word: &str) -> bool {
+    let Some(eq) = word.find('=') else {
+        return false;
+    };
+    let name = &word[..eq];
+    !name.is_empty()
+        && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Adjust a brace depth by the `{`/`}` on one masked line.
@@ -672,8 +717,8 @@ fn looks_like_heading(body: &str) -> bool {
 /// Strip a banner's delimiter run, keeping the title between them.
 fn strip_banner_edging(body: &str) -> String {
     body.trim()
-        .trim_start_matches(|c: char| matches!(c, '-' | '=' | '*' | '#' | '~' | '+' | '_'))
-        .trim_end_matches(|c: char| matches!(c, '-' | '=' | '*' | '#' | '~' | '+' | '_'))
+        .trim_start_matches(['-', '=', '*', '#', '~', '+', '_'])
+        .trim_end_matches(['-', '=', '*', '#', '~', '+', '_'])
         .trim()
         .to_owned()
 }
@@ -698,9 +743,8 @@ pub fn looks_like_shell(head: &str) -> bool {
     let Some(rest) = first.strip_prefix("#!") else {
         return false;
     };
-    let mut words = rest.split_whitespace().peekable();
     let mut last = "";
-    while let Some(word) = words.next() {
+    for word in rest.split_whitespace() {
         let base = word.rsplit('/').next().unwrap_or(word);
         match base {
             // `env` is a launcher, not the interpreter: look at what it launches.
@@ -717,4 +761,393 @@ pub fn looks_like_shell(head: &str) -> bool {
     matches!(last, "sh" | "bash" | "zsh" | "ksh" | "dash" | "ash" | "mksh" | "rc")
         || last.starts_with("sh")
         || last.starts_with("bash")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::summarize::Summarize;
+
+    fn out(src: &str) -> Vec<(String, String)> {
+        let source = Source::from_text(src);
+        Shell
+            .summarize(&source, &SummaryOptions::default())
+            .items
+            .iter()
+            .map(|i| (i.kind.as_str().to_owned(), i.label.clone()))
+            .collect()
+    }
+
+    fn labels(src: &str, kind: ItemKind) -> Vec<String> {
+        let source = Source::from_text(src);
+        Shell
+            .summarize(&source, &SummaryOptions::default())
+            .items
+            .iter()
+            .filter(|i| i.kind == kind)
+            .map(|i| i.label.clone())
+            .collect()
+    }
+
+    // ---- function heads ----
+
+    #[test]
+    fn both_function_spellings_parse() {
+        for head in [
+            "f() {",
+            "f () {",
+            "f(){",
+            "function f {",
+            "function f() {",
+            "function f () {",
+        ] {
+            let (name, rest) = parse_function_head(head).unwrap_or_else(|| panic!("{head}"));
+            assert_eq!(name, "f", "{head}");
+            assert!(rest.trim_start().starts_with('{'), "{head}: {rest:?}");
+        }
+    }
+
+    #[test]
+    fn a_call_is_not_a_function_definition() {
+        // The shapes that look like a head and are not. `f()` *is* a
+        // well-formed head — the body is the caller's business, and that is
+        // where a bodyless definition is rejected — so it is not in this list.
+        for head in ["f(x)", "f", "function", "function (", "1f() {"] {
+            assert!(
+                parse_function_head(head).is_none(),
+                "{head:?} must not parse as a definition"
+            );
+        }
+    }
+
+    #[test]
+    fn a_body_that_is_not_a_brace_block_is_not_reported() {
+        // `name() ( … )` and `function name echo hi` have no knowable end, so a
+        // span would be a guess.
+        assert_eq!(labels("f() ( echo hi )\n", ItemKind::Function), Vec::<String>::new());
+        assert_eq!(
+            labels("function f echo hi\n", ItemKind::Function),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_function_keeps_its_internal_blank_lines() {
+        let src = "f() {\n  a\n\n  b\n\n  c\n}\n";
+        let source = Source::from_text(src);
+        let s = Shell.summarize(&source, &SummaryOptions::default());
+        let item = &s.items[0];
+        assert_eq!(item.label, "f");
+        assert_eq!((item.first_line, item.last_line), (1, 7));
+    }
+
+    #[test]
+    fn a_nested_function_is_part_of_its_parent() {
+        // Bash allows a definition inside a body; the outer one owns the span.
+        let src = "outer() {\n  inner() { echo hi; }\n}\n";
+        assert_eq!(
+            labels(src, ItemKind::Function),
+            vec!["outer".to_owned()],
+            "the inner definition is not top level"
+        );
+    }
+
+    #[test]
+    fn an_unbalanced_body_still_produces_an_item() {
+        // A file mid-edit. Truncating at the last line is the safe direction.
+        let src = "f() {\n  echo hi\n";
+        let source = Source::from_text(src);
+        let s = Shell.summarize(&source, &SummaryOptions::default());
+        assert_eq!(s.items.len(), 1);
+        assert_eq!(s.items[0].label, "f");
+        assert!(s.items[0].span.end <= src.len());
+    }
+
+    // ---- case arms ----
+
+    #[test]
+    fn case_arms_are_patterns_not_calls() {
+        let src = "case $x in\n  a) echo 1 ;;\n  b|c) echo 2 ;;\n  *) echo 3 ;;\nesac\n";
+        assert_eq!(labels(src, ItemKind::Case), vec!["a", "b|c", "*"]);
+    }
+
+    #[test]
+    fn an_arm_may_open_with_a_paren() {
+        let src = "case $x in\n  (a) echo 1 ;;\nesac\n";
+        assert_eq!(labels(src, ItemKind::Case), vec!["a"]);
+    }
+
+    #[test]
+    fn an_arm_outside_a_case_is_not_an_arm() {
+        // Without the enclosing `case` this is a command substitution's close or
+        // a subshell, and treating it as an arm would make one from every line.
+        for src in [
+            "echo $(date)\n",
+            "( cd /tmp && ls )\n",
+            "x=$((1+2))\n",
+            "echo hi)\n",
+        ] {
+            assert_eq!(
+                labels(src, ItemKind::Case),
+                Vec::<String>::new(),
+                "{src:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_quoted_pattern_is_not_reported() {
+        // The deliberate trade: a quoted pattern is the one shape whose `)` cannot
+        // be located without re-quoting, and a missed arm is cheaper than a wrong
+        // label. Pinned so the limitation is visible rather than discovered.
+        let src = "case $x in\n  \"a b\") echo 1 ;;\nesac\n";
+        assert_eq!(labels(src, ItemKind::Case), Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_arm_is_nested_at_its_cases_depth() {
+        let src = "f() {\n  case $x in\n    a) : ;;\n  esac\n}\n";
+        let source = Source::from_text(src);
+        let s = Shell.summarize(&source, &SummaryOptions::default());
+        let arm = s.items.iter().find(|i| i.kind == ItemKind::Case).unwrap();
+        assert_eq!(arm.label, "a");
+        assert_eq!(arm.depth, 1, "one enclosing case");
+    }
+
+    // ---- includes ----
+
+    #[test]
+    fn includes_are_recognised_and_grouped() {
+        let src = "source a.sh\nsource b.sh\n. c.sh\necho hi\n";
+        let source = Source::from_text(src);
+        let s = Shell.summarize(&source, &SummaryOptions::default());
+        let imports: Vec<_> = s.items.iter().filter(|i| i.kind == ItemKind::Import).collect();
+        assert_eq!(imports.len(), 1);
+        assert_eq!(imports[0].label, "a.sh, b.sh, c.sh");
+    }
+
+    #[test]
+    fn a_dot_slash_path_is_not_an_include() {
+        // `.` is an include only as its own word.
+        for src in ["./run --now\n", ".hidden\n", ".config=x\n"] {
+            assert!(
+                !is_include(src),
+                "{src:?} must not be read as an include"
+            );
+        }
+        assert!(is_include(". ./lib.sh\n"));
+        assert!(is_include("source x.sh\n"));
+        assert!(!is_include("sourced x.sh\n"));
+    }
+
+    #[test]
+    fn an_include_target_keeps_a_command_substitution_whole() {
+        assert_eq!(
+            include_target("source \"$(dirname \"$0\")/lib.sh\""),
+            "$(dirname \"$0\")/lib.sh"
+        );
+        assert_eq!(include_target(". /etc/os-release"), "/etc/os-release");
+    }
+
+    // ---- banners ----
+
+    #[test]
+    fn a_delimited_banner_is_a_section() {
+        assert_eq!(
+            out("# --- Platform detection ---\nx=1\n"),
+            vec![("section".into(), "Platform detection".into()),
+                 ("command".into(), "x=1".into())]
+        );
+        assert_eq!(
+            labels("#!/bin/sh\n# === Setup ===\nx=1\n", ItemKind::Section),
+            vec!["Setup"]
+        );
+    }
+
+    #[test]
+    fn a_heading_between_blank_lines_is_a_banner() {
+        assert_eq!(
+            labels("#!/bin/sh\nx=1\n\n# Setup\ny=2\n", ItemKind::Section),
+            vec!["Setup"]
+        );
+    }
+
+    #[test]
+    fn prose_is_not_a_banner() {
+        // The failure the issue's framing predicts: promoting comments fills the
+        // summary with prose fragments.
+        for src in [
+            "#!/bin/sh\n# bail out if the token is missing.\nx=1\n",
+            "#!/bin/sh\n# This is a long explanatory sentence about the build,\n# spanning two lines.\nx=1\n",
+            "#!/bin/sh\n# a b c d e f g h\nx=1\n",
+        ] {
+            assert_eq!(
+                labels(src, ItemKind::Section),
+                Vec::<String>::new(),
+                "{src:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_first_line_of_a_comment_block_can_be_a_banner() {
+        // Without this rule every line of a multi-line header becomes a banner,
+        // because each is short and is followed by another comment.
+        let src = "#!/bin/sh\nx=1\n\n# Setup\n# Conventions, all load-bearing:\n# no command needs a flag\ny=2\n";
+        assert_eq!(labels(src, ItemKind::Section), vec!["Setup"]);
+    }
+
+    #[test]
+    fn the_shebang_is_never_a_banner() {
+        // `#!` would strip to `!` and every script would open with a banner
+        // labelled with its own interpreter.
+        assert_eq!(
+            labels("#!/usr/bin/env bash\nx=1\n", ItemKind::Section),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_banner_does_not_swallow_the_region_under_it() {
+        let src = "# --- Setup ---\na=1\nb=2\nc=3\n";
+        let source = Source::from_text(src);
+        let s = Shell.summarize(&source, &SummaryOptions::default());
+        let banner = s.items.iter().find(|i| i.kind == ItemKind::Section).unwrap();
+        assert_eq!(banner.first_line, 1);
+        assert_eq!(banner.last_line, 1, "the banner is its own line");
+    }
+
+    #[test]
+    fn a_pure_divider_is_not_a_banner() {
+        // `----` is decoration with no label, and an empty label is unusable.
+        assert_eq!(
+            labels("#!/bin/sh\nx=1\n\n# ----\ny=2\n", ItemKind::Section),
+            Vec::<String>::new()
+        );
+    }
+
+    // ---- command runs ----
+
+    #[test]
+    fn nested_blank_lines_do_not_split_a_run() {
+        let src = "set -eu\n\nif [ -f x ]; then\n\n  echo a\n\n  echo b\n\nfi\n\necho after\n";
+        assert_eq!(
+            labels(src, ItemKind::Command),
+            vec!["set -eu", "if [ -f x ]; then", "echo after"]
+        );
+    }
+
+    #[test]
+    fn a_while_loop_is_one_run() {
+        let src = "while read -r x; do\n\n  echo \"$x\"\n\ndone\n";
+        assert_eq!(labels(src, ItemKind::Command), vec!["while read -r x; do"]);
+    }
+
+    #[test]
+    fn a_reserved_word_inside_a_command_does_not_close_a_block() {
+        // `echo done` is not the end of a loop. Scanning a whole line for reserved
+        // words closed a block that was never opened, and the `if` it sat inside
+        // looked finished.
+        let src = "if true; then\n\n  echo done\n\n  echo fi\n\nfi\n\necho after\n";
+        assert_eq!(
+            labels(src, ItemKind::Command),
+            vec!["if true; then", "echo after"]
+        );
+    }
+
+    #[test]
+    fn a_for_loop_variable_named_like_a_keyword_is_harmless() {
+        let src = "for if in a b; do\n  echo $if\ndone\n\necho after\n";
+        assert_eq!(
+            labels(src, ItemKind::Command),
+            vec!["for if in a b; do", "echo after"]
+        );
+    }
+
+    #[test]
+    fn a_function_body_is_not_a_command_run() {
+        // The double-reporting bug: a nested line may extend an open run but must
+        // not start one.
+        let src = "f() {\n  echo hi\n  echo there\n}\n";
+        assert_eq!(labels(src, ItemKind::Command), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_run_label_is_the_first_line_collapsed() {
+        let src = "if ! command -v node   >/dev/null 2>&1; then\n  exit 1\nfi\n";
+        assert_eq!(
+            labels(src, ItemKind::Command),
+            vec!["if ! command -v node >/dev/null 2>&1; then"]
+        );
+    }
+
+    // ---- metadata and filtering ----
+
+    #[test]
+    fn metadata_counts_match_the_items() {
+        let src = "#!/bin/bash\n# --- A ---\nf() { :; }\ncase $x in\n  a) : ;;\nesac\n";
+        let source = Source::from_text(src);
+        let s = Shell.summarize(&source, &SummaryOptions::default());
+        assert_eq!(s.metadata.get("language").map(String::as_str), Some("bash"));
+        assert_eq!(s.metadata.get("functions").map(String::as_str), Some("1"));
+        assert_eq!(s.metadata.get("case_arms").map(String::as_str), Some("1"));
+        assert_eq!(s.metadata.get("banners").map(String::as_str), Some("1"));
+    }
+
+    #[test]
+    fn a_kind_filter_keeps_only_that_kind() {
+        let src = "#!/bin/sh\nf() { :; }\necho hi\n";
+        let source = Source::from_text(src);
+        let opts = SummaryOptions {
+            kinds: vec![ItemKind::Function],
+            ..Default::default()
+        };
+        let s = Shell.summarize(&source, &opts);
+        assert_eq!(s.items.len(), 1);
+        assert_eq!(s.items[0].label, "f");
+    }
+
+    #[test]
+    fn an_empty_file_summarises_to_nothing_without_panicking() {
+        for src in ["", "\n\n\n", "#!/bin/sh\n"] {
+            let source = Source::from_text(src);
+            let s = Shell.summarize(&source, &SummaryOptions::default());
+            assert!(s.items.is_empty(), "{src:?}");
+            assert_eq!(s.metadata.get("empty").map(String::as_str), Some("true"));
+        }
+    }
+
+    // ---- the dialect ----
+
+    #[test]
+    fn the_dialect_comes_from_the_shebang() {
+        for (first, expected) in [
+            ("#!/bin/bash", "bash"),
+            ("#!/usr/bin/env bash", "bash"),
+            ("#!/usr/bin/env -S bash -e", "bash"),
+            ("#!/bin/zsh", "zsh"),
+            ("#!/bin/ksh", "ksh"),
+            ("#!/bin/dash", "dash"),
+            ("#!/bin/sh", "sh"),
+            ("#!/usr/bin/env python3", "shell"),
+            ("#!/usr/bin/env fish", "shell"),
+            ("# no shebang", "shell"),
+        ] {
+            let src = format!("{first}\nx=1\n");
+            let source = Source::from_text(&src);
+            assert_eq!(language(&source), expected, "{first:?}");
+        }
+    }
+
+    #[test]
+    fn looks_like_shell_follows_env() {
+        assert!(looks_like_shell("#!/usr/bin/env bash\n"));
+        assert!(looks_like_shell("#!/usr/bin/env -S bash -e\n"));
+        assert!(looks_like_shell("#!/usr/bin/env -i sh\n"));
+        assert!(looks_like_shell("#!/bin/sh\n"));
+        assert!(!looks_like_shell("#!/usr/bin/env python3\n"));
+        assert!(!looks_like_shell("#!/bin/fish\n"));
+        assert!(!looks_like_shell("# not a shebang\n"));
+        assert!(!looks_like_shell("echo hi\n"));
+    }
 }

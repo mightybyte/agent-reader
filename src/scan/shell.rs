@@ -349,8 +349,7 @@ impl<'a> Masker<'a> {
         }
 
         let mut delim = Vec::new();
-        loop {
-            let Some(c) = self.byte(j) else { break };
+        while let Some(c) = self.byte(j) {
             match c {
                 b'\'' => {
                     j += 1;
