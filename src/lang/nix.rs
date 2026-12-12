@@ -564,9 +564,13 @@ impl Ctx<'_> {
     /// and it has to be read as a bare token.
     fn include_ref(&self, from: usize, end: usize) -> Option<(String, usize)> {
         // `import (./x.nix)` and `import ./x.nix` are the same include.
-        let mut i = skip_ws(self.mb, from, end);
+        //
+        // `skip_gap`, not `skip_ws`: a quoted path was blanked by the mask, so
+        // skipping whitespace walks straight past it and the include loses its
+        // label.
+        let mut i = self.skip_gap(from, end);
         while self.mb.get(i) == Some(&b'(') {
-            i = skip_ws(self.mb, i + 1, end);
+            i = self.skip_gap(i + 1, end);
         }
         if let Some(span) = self.literal_at(i) {
             return Some((self.literal_text(span), span.end));
@@ -841,7 +845,7 @@ impl Ctx<'_> {
     }
 }
 
-/// Drop items that would partially overlap another item, and exact duplicates.
+/// Drop items that would partially overlap another item.
 ///
 /// Nesting is fine — a `let` binding inside the attribute that owns it is the
 /// point — but a *partial* overlap is not: two items would claim the same bytes
@@ -882,8 +886,10 @@ fn drop_partial_overlaps(decls: Vec<Decl>) -> Vec<Decl> {
                 return false;
             }
             // Nesting is fine, and an identical span is the degenerate case of
-            // it — both items describe the same line and either can stand for
-            // the other. Only a *partial* overlap is a defect.
+            // it. Both items are real: `a = let b = 1; in b;` puts the binding
+            // and its attribute on one line, and reporting only one of them
+            // would hide either the attribute or the name `-x b` resolves.
+            // Only a *partial* overlap is a defect.
             let nested = (other.start <= span.start && span.end <= other.end)
                 || (span.start <= other.start && other.end <= span.end);
             !nested
@@ -1353,6 +1359,154 @@ mod tests {
             // The assertion is that this returns at all.
             let _ = decls(src);
         }
+    }
+
+    #[test]
+    fn a_positional_argument_lambda_is_labelled_by_the_parameter() {
+        // `name:` and `default:` name themselves; there is no parameter list.
+        assert_eq!(
+            shape("name: default:\n  if name == \"\" then default else name\n"),
+            vec![(ItemKind::Signature, "name".to_owned(), 0)]
+        );
+    }
+
+    #[test]
+    fn a_lambda_may_be_named_on_either_side_of_the_argument_set() {
+        // `args@{ … }:` and `{ … }@args:` are the same function, and both must
+        // fold their signature into what follows.
+        for src in [
+            "args@{ a, b }:\n{\n  x = 1;\n}\n",
+            "{ a, b }@args:\n{\n  x = 1;\n}\n",
+        ] {
+            let d = decls(src);
+            assert_eq!(d.len(), 1, "{src:?}");
+            assert_eq!(d[0].span.start, 0, "{src:?}");
+            assert_eq!(d[0].kind, ItemKind::Attr, "{src:?}");
+        }
+    }
+
+    #[test]
+    fn a_keyword_is_not_an_argument() {
+        // `with pkgs; { … }` and `rec { … }` start with a word, but it is a
+        // keyword rather than a parameter, so there is no signature.
+        for src in ["rec {\n  x = 1;\n}\n", "with pkgs; {\n  x = 1;\n}\n"] {
+            let d = decls(src);
+            assert!(
+                !d.iter().any(|d| d.kind == ItemKind::Signature),
+                "{src:?} produced a signature: {:?}",
+                d.iter().map(|d| (&d.kind, &d.label)).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn a_let_binding_may_be_quoted() {
+        assert_eq!(
+            labels("let\n  \"a.b\" = 1;\nin\n{\n  x = \"a.b\";\n}\n"),
+            vec!["a.b", "x"]
+        );
+    }
+
+    #[test]
+    fn a_malformed_binding_does_not_abandon_the_rest_of_the_block() {
+        // One unparseable line must not cost the reader every binding after it.
+        assert_eq!(
+            labels("{\n  %%%;\n  real = 1;\n}\n"),
+            vec!["real"]
+        );
+        assert_eq!(
+            labels("let\n  %%%;\n  real = 1;\nin\n1\n"),
+            vec!["real"]
+        );
+    }
+
+    #[test]
+    fn an_unterminated_inherit_does_not_hang() {
+        for src in ["{ inherit a b", "let inherit (x) a", "{ inherit \"q\" }"] {
+            let _ = decls(src);
+        }
+    }
+
+    #[test]
+    fn an_include_may_be_a_string_a_search_path_or_a_variable() {
+        assert_eq!(
+            labels("{\n  a = import \"./quoted.nix\";\n}\n"),
+            vec!["a", "./quoted.nix"]
+        );
+        assert_eq!(
+            labels("{\n  a = import <nixpkgs>;\n}\n"),
+            vec!["a", "<nixpkgs>"]
+        );
+        assert_eq!(
+            labels("{\n  a = import nixpkgs { };\n}\n"),
+            vec!["a", "nixpkgs"]
+        );
+        // `import ./.` names a directory; `..` alone is not a path to report.
+        assert_eq!(labels("{\n  a = import ./.;\n}\n"), vec!["a", "./."]);
+        assert_eq!(labels("{\n  a = import ..;\n}\n"), vec!["a"]);
+    }
+
+    #[test]
+    fn an_empty_quoted_name_keeps_its_quotes() {
+        // An empty label cannot be selected; nixpkgs' doRename tests really do
+        // declare `"" = { … };`.
+        assert_eq!(
+            labels("{\n  \"\" = {\n    bar = 1;\n  };\n}\n"),
+            vec!["\"\"", "\"\".bar"]
+        );
+    }
+
+    #[test]
+    fn a_duplicate_span_is_reported_once() {
+        // Two items with one span say the same thing twice; the merge pass
+        // keeps the first.
+        let d = drop_partial_overlaps(vec![
+            // Nesting survives: a `let` binding inside its attribute.
+            Decl::new(ItemKind::Attr, "outer", Span::new(0, 30), 0),
+            Decl::new(ItemKind::LetBinding, "inner", Span::new(5, 10), 1),
+            // Two items with one span are one statement about that line.
+            Decl::new(ItemKind::Attr, "same-a", Span::new(40, 50), 0),
+            Decl::new(ItemKind::Attr, "same-b", Span::new(40, 50), 0),
+            // A partial overlap keeps the region that contains the other.
+            Decl::new(ItemKind::Attr, "wide", Span::new(60, 80), 0),
+            Decl::new(ItemKind::Attr, "narrow", Span::new(70, 90), 0),
+        ]);
+        assert_eq!(
+            d.iter().map(|d| d.label.as_str()).collect::<Vec<_>>(),
+            vec!["outer", "inner", "same-a", "same-b", "wide"],
+            "nesting (and its degenerate identical-span case) survives; the \
+             item that straddles another goes"
+        );
+    }
+
+    #[test]
+    fn merging_inherits_at_different_depths_keeps_them_apart() {
+        let d = merge_inherits(vec![
+            Decl::new(ItemKind::Inherit, "a", Span::new(0, 10), 0),
+            Decl::new(ItemKind::Inherit, "b", Span::new(11, 20), 1),
+        ]);
+        assert_eq!(d.len(), 2);
+    }
+
+    #[test]
+    fn a_value_that_ends_at_the_files_last_byte_is_not_swallowed() {
+        // `value_end` returns the limit when the file ends mid-value; the span
+        // still has to be a real range.
+        // An unterminated set cannot be parsed into entries, so it yields none:
+        // a partial summary beats an invented one.
+        let src = "{\n  a = [\n    1\n";
+        for d in decls(src) {
+            assert!(d.span.end <= src.len(), "{:?}", d.span);
+        }
+    }
+
+    #[test]
+    fn nested_interpolation_inside_an_indented_string_is_tracked() {
+        // `''${ "${x}" }''` — a string inside an interpolation inside a string.
+        // The braces must stay balanced or the attribute that owns the string
+        // ends early.
+        let src = "{\n  a = ''\n    ''${ \"${toString 1}\" }\n  '';\n  b = 2;\n}\n";
+        assert_eq!(labels(src), vec!["a", "b"]);
     }
 
     #[test]

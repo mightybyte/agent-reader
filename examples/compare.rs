@@ -190,6 +190,7 @@ fn dialect_of(path: &Path) -> Option<String> {
             "tsx" => "tsx",
             "js" | "mjs" | "cjs" => "js",
             "jsx" => "jsx",
+            "nix" => "nix",
             other => other,
         }
         .to_owned(),
@@ -261,6 +262,11 @@ fn comparable_kind(kind: ItemKind) -> bool {
             | ItemKind::Function
             | ItemKind::Variable
             | ItemKind::Namespace
+            // Nix. A `let` binding is a local, like `Variable`, and a
+            // declaration the fallback's model has a fair shot at finding, so
+            // it is comparable too.
+            | ItemKind::Attr
+            | ItemKind::LetBinding
     )
 }
 
