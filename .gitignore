@@ -1,1 +1,5 @@
 /target
+
+# Code coverage output (`cargo llvm-cov --lcov`, as CI also produces)
+/lcov.info
+/coverage.txt

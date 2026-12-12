@@ -1,5 +1,7 @@
 # Agent Reader
 
+[![CI](https://github.com/mightybyte/agent-reader/actions/workflows/ci.yml/badge.svg)](https://github.com/mightybyte/agent-reader/actions/workflows/ci.yml)
+
 **See what is in a file before it costs you the whole file.**
 
 Agent Reader is the drop-in replacement for a harness's `FILE_READ`: instead of
@@ -411,3 +413,26 @@ cargo test
 The crate is `agent-reader`; the binary is `agr` (set via `[[bin]]` in
 `Cargo.toml`), so the command stays short without claiming the taken `agr`
 crate name.
+
+## Continuous integration
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push to
+`main` and every pull request:
+
+- **test** — `cargo build --locked --all-targets`, `cargo test --locked
+  --all-targets` and the doc tests, on Ubuntu and macOS.
+- **coverage** — the same suite under
+  [`cargo llvm-cov`](https://github.com/taiki-e/cargo-llvm-cov), which writes an
+  `lcov.info` tracefile. The per-file table goes into the run's job summary, and
+  both the tracefile and the table are attached as the `coverage` artifact. The
+  build fails if total line coverage drops below 90%.
+
+To reproduce the coverage run locally:
+
+```
+rustup component add llvm-tools-preview
+cargo install cargo-llvm-cov --locked
+cargo llvm-cov --lcov --output-path lcov.info    # the tracefile CI uploads
+cargo llvm-cov --html                            # or a browsable report in
+                                                 # target/llvm-cov/html/
+```
