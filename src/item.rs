@@ -57,6 +57,13 @@ pub enum ItemKind {
     Export,
     /// An ambient `declare …` statement.
     Declare,
+    // Python
+    /// The `if __name__ == "__main__":` block.
+    ///
+    /// A kind of its own rather than a `Section`, because it is the one region
+    /// of a Python file a reader looks for by name, and because `-k main` has to
+    /// be able to ask for it.
+    Main,
     // CI / build logs
     Section,
     Error,
@@ -108,6 +115,7 @@ impl ItemKind {
         ItemKind::Namespace,
         ItemKind::Export,
         ItemKind::Declare,
+        ItemKind::Main,
         ItemKind::Section,
         ItemKind::Error,
         ItemKind::Warning,
@@ -148,6 +156,7 @@ impl ItemKind {
             ItemKind::Namespace => "namespace",
             ItemKind::Export => "export",
             ItemKind::Declare => "declare",
+            ItemKind::Main => "main",
             ItemKind::Section => "section",
             ItemKind::Error => "error",
             ItemKind::Warning => "warning",
@@ -199,6 +208,7 @@ impl ItemKind {
             ItemKind::Export => 12,
             ItemKind::Declare => 19,
             ItemKind::Method => 20,
+            ItemKind::Main => 21,
             ItemKind::Variable => 28,
             ItemKind::Heading => 30,
             ItemKind::Unknown => 40,

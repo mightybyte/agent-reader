@@ -135,7 +135,15 @@ fn exit_two_on_an_error() {
 fn list_formats_lists_every_format() {
     let out = run(&["--list-formats"]);
     assert_eq!(out.status, 0);
-    for name in ["haskell", "gha", "ci-log", "markdown", "javascript", "text"] {
+    for name in [
+        "haskell",
+        "gha",
+        "ci-log",
+        "markdown",
+        "javascript",
+        "python",
+        "text",
+    ] {
         assert!(
             out.stdout.contains(name),
             "--list-formats must mention {name}: {}",
@@ -214,6 +222,66 @@ fn typescript_extraction_returns_the_declaration() {
         out.stdout
     );
     assert!(out.stdout.contains("sessionCount += 1"), "{:?}", out.stdout);
+}
+
+/// A Python file is summarized by the `python` format, and `-k function` works
+/// on it: exactly the module-level `def`s, with a decorator included in the span
+/// where there is one.
+#[test]
+fn python_files_are_summarized_and_filterable() {
+    let out = run(&[&path("python/service.py")]);
+    assert_eq!(out.status, 0, "stderr: {}", out.stderr);
+    assert!(
+        out.stdout.contains("(python)"),
+        "detection must claim .py: {}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("SessionConfig"), "{}", out.stdout);
+    assert!(
+        out.stdout.contains("main_guard=true"),
+        "the summary says whether the file is a script: {}",
+        out.stdout
+    );
+
+    let funcs = run(&["-k", "function", "-o", "labels", &path("python/service.py")]);
+    assert_eq!(funcs.status, 0, "stderr: {}", funcs.stderr);
+    let labels: Vec<&str> = funcs
+        .stdout
+        .lines()
+        .filter_map(|l| l.split('\t').next())
+        .collect();
+    assert_eq!(
+        labels,
+        vec!["open_session", "_discover_venv", "main"],
+        "-k function must return exactly the module-level defs"
+    );
+}
+
+/// `-x` on a decorated class returns its bytes from the decorator down, so the
+/// extracted text is a definition that could be pasted back into a file.
+#[test]
+fn python_extraction_includes_the_decorator() {
+    let out = run(&["-x", "SessionConfig", &path("python/service.py")]);
+    assert_eq!(out.status, 0, "stderr: {}", out.stderr);
+    assert!(
+        out.stdout.starts_with("@dataclass(frozen=True)\nclass SessionConfig:"),
+        "{:?}",
+        &out.stdout[..60.min(out.stdout.len())]
+    );
+    assert!(out.stdout.contains("async def open"), "{:?}", out.stdout);
+}
+
+/// `-k main` selects the `__main__` guard, which is the one region of a script a
+/// reader looks for by name.
+#[test]
+fn python_main_guard_is_selectable() {
+    let out = run(&["-k", "main", "-x", "__main__", &path("python/service.py")]);
+    assert_eq!(out.status, 0, "stderr: {}", out.stderr);
+    assert!(
+        out.stdout.starts_with("if __name__ == \"__main__\":"),
+        "{:?}",
+        out.stdout
+    );
 }
 
 // ------------------------------------------------------------- stdin

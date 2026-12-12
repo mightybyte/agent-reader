@@ -364,6 +364,8 @@ of the item's span — this is what a naive scanner gets wrong), module-level
 `CONSTANT =`, `import`, `if __name__ == "__main__"`, nested methods.
 Signatures fold into definitions exactly as the Haskell summarizer does.
 
+Landed. See below.
+
 ### Phase 4 — Diff / patch
 
 **1.6% of reads (75 of 4,819)** — and the on-disk count (153 files) is a
@@ -683,3 +685,95 @@ Phase 0 → 1 → 2 → 3 → harness → 4 → 5 → 6 → 7 → 8.
    measurement. Say if you want it generalised anyway — it is genuinely a
    judgement call about how much of the fallback to engineer versus how much to
    let per-language support absorb.
+
+## 8. Phase 3 result — Python
+
+**Landed.** Format name `python`, detected by `.py`, `.pyi` and `.pyw`. Items as
+specified, plus `main` as a kind of its own for the guard, so `-k main` can ask
+for it. Three decisions the fixtures forced:
+
+1. **A decorator run is part of the definition that follows it**, and the span
+   starts at the *first* decorator. `-x SessionConfig` therefore returns
+   `@dataclass(frozen=True)` on line 1 of the extracted text — something that
+   could be pasted back into a file — rather than a class whose decorator was
+   left behind. Methods get the same rule one level down (`@property`,
+   `@functools.cached_property`, `@abstractmethod`, `@overload`).
+2. **A line inside a multi-line string is not a dedent.** This is Python's
+   analogue of the JSX trap. A docstring or SQL blob whose text sits at column 0
+   looks like the end of every enclosing block, so `return """\ndef fake(): pass
+   """` inside a method would eject that method from its class. The masker
+   records literal spans and the block scan jumps multi-line ones whole. This was
+   a real defect before the fix, caught by the fixture that now pins it.
+3. **`CONSTANT =` requires an all-upper-case name.** `app = Flask(__name__)` is a
+   value, and one item per module-level assignment decomposes a script into its
+   statements — the same mistake §3 records for the fallback's `const` rule.
+
+### The harness answers the question §3 set for it
+
+`cargo run --release --example compare -- -t python <dir>`. Baseline on **2,762
+files** (the `~/code` Python corpus with vendored directories excluded), custom
+against fallback:
+
+| corpus | files | items | sections | R | boundary recall | boundary precision | IoU | label quality | junk rate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| py | 2,762 | 31,817 | 116,589 | 3.66 | 0.83 | 0.23 | 0.78 | 1.00 | 0.04 |
+
+**Label quality 1.00 against the fallback's ~0.0** is the axis custom support was
+expected to win on, and it wins it completely: the fallback labels regions
+`def fold_diacritics(text: str) -> str:` and the summarizer labels them
+`fold_diacritics`. Kinds are the other half, and they are not a quality
+difference at all but a capability one — the fallback has one kind, so it cannot
+answer `-k function`.
+
+Boundary recall 0.83 with IoU 0.78 is the highest of any language so far
+(Haskell 0.40 / 0.85, TypeScript 0.53 / 0.69), exactly what §3 predicted from
+the detector-free 87.5% figure: Python's top level is a flat sequence of column-0
+statements with no nesting to collapse, so the fallback's blank-line rule and the
+summarizer's grammar agree about where regions start nearly always.
+
+**R = 3.66 is correspondingly less meaningful** — and that is the useful result.
+The fallback over-segments *inside* bodies while starting in the right place, so
+R measures three-and-a-half paragraphs per definition rather than
+three-and-a-half wrong boundaries. The "labels and kinds, not grouping" claim in
+§3 and §5 is now a measurement rather than a prediction.
+
+Per-repository spread, where the claim is tested rather than averaged:
+
+| repo | files | R | boundary recall | IoU | label quality |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| forma | 44 | 1.59 | 0.88 | 0.87 | 1.00 |
+| vtag | 38 | 4.43 | 0.93 | 0.82 | 1.00 |
+| zeroclaw | 17 | 3.26 | 0.89 | 0.84 | 1.00 |
+| hermes-agent | 12,913 | 5.25 | 0.76 | 0.72 | 1.00 |
+| ai-research | 173 | 5.68 | 0.73 | 0.71 | 1.00 |
+| claude-plugins-official | 34 | 2.70 | 0.63 | 0.62 | 1.00 |
+| llama-dspine | 268 | 1.79 | 0.47 | 0.49 | 1.00 |
+
+`llama-dspine` is the low outlier on IoU (0.49), the same role `.js` played in
+Phase 2: heavily generated model code, where a generated function's body holds
+another generated function. The summarizer reports the outer one; the fallback
+reports both. That is a nesting-level difference, not a missing declaration —
+which is the direction to fail in, and the reason the phase 2 conclusion (a
+wrapper's contents at `depth + 1` cost IoU without costing correctness) applies
+unchanged here.
+
+Span invariants hold on all 2,762 files (`cargo run --release --example
+invariants`): zero Python violations. The issue's third acceptance criterion —
+"harness must show measurable improvement over the fallback on label quality; if
+it does not, delete the implementation and keep the fallback" — is met, so the
+implementation stays.
+
+### What this cost, and what it says about Rust
+
+The summarizer is ~700 lines including its comments, and 32 integration tests
+plus 8 masking unit tests. Two of the three "decisions the fixtures forced" above
+are masking rules, not grammar rules: Python's declaration syntax is trivial
+(`def`, `class`, `import`, `NAME =`), and everything hard about it is deciding
+what *is not* code. That ratio is the argument for the shell summarizer being
+ranked above Rust in §5 despite lower read share — heredoc semantics are the
+same class of problem, and getting them wrong blanks or invents structure
+silently.
+
+For Rust, the corresponding trap is `r#"…"#` with a variable number of hashes
+plus lifetimes vs char literals (`'a`), and neither has an analogue in Python.
+So this phase de-risks the harness, not the Rust masking.

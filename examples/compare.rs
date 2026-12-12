@@ -190,6 +190,7 @@ fn dialect_of(path: &Path) -> Option<String> {
             "tsx" => "tsx",
             "js" | "mjs" | "cjs" => "js",
             "jsx" => "jsx",
+            "py" | "pyi" | "pyw" => "py",
             other => other,
         }
         .to_owned(),
