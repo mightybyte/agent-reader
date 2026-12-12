@@ -284,6 +284,35 @@ fn python_main_guard_is_selectable() {
     );
 }
 
+/// `-k doc` selects the module docstring, which is the file describing itself —
+/// the one item worth reading before anything else.
+#[test]
+fn python_module_docstring_is_selectable() {
+    let out = run(&["-k", "doc", "-o", "labels", &path("python/service.py")]);
+    assert_eq!(out.status, 0, "stderr: {}", out.stderr);
+    let labels: Vec<&str> = out
+        .stdout
+        .lines()
+        .filter_map(|l| l.split('\t').next())
+        .collect();
+    assert_eq!(
+        labels,
+        vec![
+            "Service discovery for the agent session transport.",
+            "Configuration for one session.",
+        ],
+        "-k doc must return the module and class docstrings"
+    );
+
+    let extracted = run(&["-k", "doc", "-x", "re:^Service", &path("python/service.py")]);
+    assert_eq!(extracted.status, 0, "stderr: {}", extracted.stderr);
+    assert!(
+        extracted.stdout.starts_with("\"\"\"Service discovery"),
+        "{:?}",
+        &extracted.stdout[..40.min(extracted.stdout.len())]
+    );
+}
+
 // ------------------------------------------------------------- stdin
 
 /// `-` reads stdin, so the tool composes in a pipeline.

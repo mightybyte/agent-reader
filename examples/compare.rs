@@ -250,8 +250,12 @@ fn measure(custom: &agent_reader::Summary, fallback: &agent_reader::Summary) -> 
 ///
 /// The fallback's model is "a region of a file worth navigating to", which maps
 /// onto declarations. It has no notion of a method nested in a class, of an
-/// import block, or of a re-export, so including those would score the fallback
-/// on a taxonomy it never claimed.
+/// import block, of a re-export, or of a docstring, so including those would score
+/// the fallback on a taxonomy it never claimed. A `doc` item is the clearest case:
+/// the fallback *does* find the module docstring — its first line is the region's
+/// first line — but it cannot label it as the file's description, and it reports
+/// every paragraph of a long one as a separate region. Counting it would measure
+/// the fallback's segmentation, not the summarizer's accuracy.
 fn comparable_kind(kind: ItemKind) -> bool {
     matches!(
         kind,

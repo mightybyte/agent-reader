@@ -51,7 +51,7 @@ ci.log (ci-log) 545210 lines, 5 items
 | `gha-job` | content: `##[group]` steps + Actions framing, no run header | failed steps, errors, warnings, failures |
 | `ci-log` | `.log`, `.out`, `.txt`, content | errors, warnings, test failures, sections, notes |
 | `javascript` | `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts` | interfaces, type aliases, enums, classes and their methods, functions, module-level `const`/`let`/`var`, namespaces, ambient `declare` blocks, `export` re-exports, the import block |
-| `python` | `.py`, `.pyi`, `.pyw` | functions (`def` and `async def`), classes and their methods, module-level `CONSTANT =`, the import block, the `if __name__ == "__main__":` guard |
+| `python` | `.py`, `.pyi`, `.pyw` | the module and class docstrings, functions (`def` and `async def`), classes and their methods, module-level `CONSTANT =`, the import block, the `if __name__ == "__main__":` guard |
 | `markdown` | `.md`, `.markdown`, `.mdx`, content | headings |
 
 Detection is extension first, then content sniffing, so extension-less logs and
@@ -455,6 +455,47 @@ Two masking rules, and both were found by a real file rather than by reasoning:
   block; before the block scan learned to jump multi-line literals whole,
   `return """\ndef fake(): pass\n"""` inside a method ejected that method from
   its class. `tests/fixtures/python/masking.py` is the regression test.
+
+### The docstrings
+
+A Python module's docstring is the file describing itself, so it is the one item
+worth reporting before anything else — and it is also a string literal, which is
+why the masker blanks it and it did not become an item on its own. It is a `doc`
+item now, for the module and for each class:
+
+```
+$ agr -k doc -o labels tests/fixtures/python/service.py
+Service discovery for the agent session transport.  tests/…/service.py:2-13
+Configuration for one session.                      tests/…/service.py:40-43
+```
+
+The detection follows Python's own rule rather than guessing from prose, and the
+rule is **"the first statement of a module or class body is a string literal"**.
+That is the whole distinction between a docstring and the hundreds of other
+strings in a real file, and it is why the check lives in the summarizer rather
+than in the masker: the masker scans bytes without knowing whether it is inside a
+bracket, so a dict value and a docstring look identical there. The summarizer
+knows where logical lines begin, so a literal at a statement position is a
+docstring by construction.
+
+Measured on the 2,762-file corpus: **3,420 `doc` items, zero false positives.**
+Every one is preceded by nothing but trivia (2,309), a class header (926), a
+`from __future__` import (1), or a class header continued over several lines (1).
+None is preceded by code, which is the failure mode that would turn the kind into
+noise.
+
+Two details worth stating because both are easy to get wrong:
+
+- **The label is the summary line, not the literal.** A 40-line docstring would
+  otherwise put 40 lines into every report and every `-o labels` record. The
+  first non-empty line after the opening quotes is the convention every Python
+  codebase already uses.
+- **The prefix is part of the delimiter.** `r"""Raw."""` labelled itself
+  `r"""Raw.` until the prefix characters were stripped along with the quotes.
+
+A bare string *statement* that is not first — a SQL blob assigned to nothing — is
+not a docstring, and neither is a function's docstring: the function is already an
+item, and its documentation is not structure of the module.
 
 ### Real corpora
 

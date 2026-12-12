@@ -175,8 +175,12 @@ fn decorated_methods_keep_their_decorators() {
 }
 
 /// Every label is a bare identifier rather than a statement line, which is the
-/// whole difference from the `text` fallback. The one exception is the import
-/// block, whose label is the module list a reader would type after `-x`.
+/// whole difference from the `text` fallback.
+///
+/// Two kinds are exceptions on purpose. An `import` label is the module list a
+/// reader would type after `-x`, and a `doc` label is prose because the docstring
+/// *is* prose — its summary line names the file better than any single token
+/// could. Everything else is a name.
 #[test]
 fn every_label_is_a_bare_identifier() {
     for fixture in ["python/service.py", "python/masking.py", "python/shapes.py"] {
@@ -184,16 +188,16 @@ fn every_label_is_a_bare_identifier() {
         for item in &summary.items {
             let label = item.label.as_str();
             assert!(
-                !label.contains('=') && !label.contains('(') && !label.contains(';'),
-                "{fixture}: label {label:?} is a statement line, not a name"
-            );
-            assert!(
                 !label.contains('\n'),
                 "{fixture}: multi-line label {label:?}"
             );
-            if item.kind == ItemKind::Import {
+            if matches!(item.kind, ItemKind::Import | ItemKind::Doc) {
                 continue;
             }
+            assert!(
+                !label.contains('=') && !label.contains('(') && !label.contains(';'),
+                "{fixture}: label {label:?} is a statement line, not a name"
+            );
             assert!(
                 label
                     .chars()
@@ -215,6 +219,10 @@ fn service_fixture_reports_every_definition_shape() {
         shape("python/service.py"),
         vec![
             (
+                "doc".into(),
+                "Service discovery for the agent session transport.".into()
+            ),
+            (
                 "import".into(),
                 "asyncio, logging, os, sys, dataclasses, pathlib, typing, .transport, \
                  .transport.errors"
@@ -224,6 +232,7 @@ fn service_fixture_reports_every_definition_shape() {
             ("const".into(), "MAX_CONNECTIONS".into()),
             ("const".into(), "_VERSION".into()),
             ("class".into(), "SessionConfig".into()),
+            ("doc".into(), "Configuration for one session.".into()),
             ("method".into(), "resolved".into()),
             ("method".into(), "from_mapping".into()),
             ("method".into(), "_check".into()),
@@ -250,6 +259,11 @@ fn shapes_fixture_reports_the_awkward_cases() {
     assert_eq!(
         nested("python/shapes.py"),
         vec![
+            (
+                "doc".into(),
+                "Shapes that a naive column-0 scanner gets wrong.".into(),
+                0
+            ),
             ("import".into(), "functools, abc, typing".into(), 0),
             ("const".into(), "ALPHA".into(), 0),
             ("const".into(), "BETA".into(), 0),
@@ -488,6 +502,217 @@ fn a_from_import_is_labelled_with_its_module() {
     );
 }
 
+// -------------------------------------------------------------- docstrings
+
+/// **The module docstring is an item.**
+///
+/// It is the file describing itself, so it is the single most useful thing to
+/// know before reading anything else — and before this it was invisible, because
+/// the masker blanks every literal and the docstring is a literal.
+///
+/// Its label is prose, not an identifier, and that is deliberate: quoting the
+/// summary line names the file better than any single token could.
+#[test]
+fn the_module_docstring_is_an_item() {
+    let (summary, source) = summarize_default("python/service.py");
+    let doc = summary
+        .items
+        .iter()
+        .find(|i| i.kind == ItemKind::Doc)
+        .expect("the module docstring must be an item");
+    assert_eq!(
+        doc.label,
+        "Service discovery for the agent session transport."
+    );
+    // The span starts on the docstring's own line, so extraction returns the
+    // docstring itself rather than a fragment of it.
+    assert!(source
+        .slice(doc.span)
+        .trim_start()
+        .starts_with("\"\"\"Service"));
+    assert_eq!(doc.depth, 0, "a module docstring is top level");
+}
+
+/// The label is the summary line, whichever line that is. A docstring that opens
+/// with a bare `"""` on its own line has its prose on the *second* line, and that
+/// is the one worth quoting.
+#[test]
+fn the_docstring_label_is_its_summary_line() {
+    let (summary, _) = inline("\"\"\"\nModule summary.\n\nMore.\n\"\"\"\nx = 1\n");
+    assert_eq!(
+        summary.items.first().map(|i| i.label.as_str()),
+        Some("Module summary.")
+    );
+}
+
+/// A class's own docstring is an item too, one level in.
+#[test]
+fn a_class_docstring_is_an_item() {
+    let (summary, source) = summarize_default("python/service.py");
+    let doc = summary
+        .items
+        .iter()
+        .find(|i| i.label == "Configuration for one session.")
+        .expect("SessionConfig's docstring must be an item");
+    assert_eq!(doc.kind, ItemKind::Doc);
+    assert_eq!(doc.depth, 1, "a class docstring is one level in");
+    // And it lies inside its class's span.
+    let class = summary
+        .items
+        .iter()
+        .find(|i| i.label == "SessionConfig")
+        .unwrap();
+    assert!(class.span.start <= doc.span.start && doc.span.end <= class.span.end);
+    assert!(source
+        .slice(doc.span)
+        .trim_start()
+        .starts_with("\"\"\"Configuration"));
+}
+
+/// Every quoting form a docstring can use yields the prose, not the delimiter.
+/// A prefixed literal (`r"""…"""`) is the case that broke: the `r` is part of the
+/// delimiter, so it must not reach the label.
+#[test]
+fn every_docstring_quoting_form_yields_prose() {
+    for (src, expected) in [
+        ("\"\"\"Double.\"\"\"\n", "Double."),
+        ("'''Single.'''\n", "Single."),
+        ("r\"\"\"Raw.\"\"\"\n", "Raw."),
+        ("u'''Unicode.'''\n", "Unicode."),
+        (
+            "\"\"\"Mentions \"quotes\" inside.\"\"\"\n",
+            "Mentions \"quotes\" inside.",
+        ),
+        ("\"\"\"Double.\"\"\"  # a trailing comment\n", "Double."),
+    ] {
+        let (summary, _) = inline(src);
+        let docs: Vec<&str> = summary
+            .items
+            .iter()
+            .filter(|i| i.kind == ItemKind::Doc)
+            .map(|i| i.label.as_str())
+            .collect();
+        assert_eq!(docs, vec![expected], "{src:?}");
+    }
+}
+
+/// **A string is a docstring only if it is a statement.**
+///
+/// This is the whole rule, and the reason it cannot live in the masker: blanking
+/// runs over the file without knowing whether it is inside a bracket, so a dict
+/// value and a docstring look alike there. Every string below is the *first*
+/// string in its context and none is a docstring.
+#[test]
+fn only_a_statement_position_string_is_a_docstring() {
+    let src = "\
+x = \"assigned\"
+y = f\"formatted\"
+z = [\"in a list\"]
+w = {\"key\": \"in a dict\"}
+def f(a=\"default\"):
+    return \"returned\"
+";
+    let (summary, _) = inline(src);
+    assert!(
+        !summary.items.iter().any(|i| i.kind == ItemKind::Doc),
+        "no string here is a statement: {:?}",
+        summary.items.iter().map(|i| &i.label).collect::<Vec<_>>()
+    );
+}
+
+/// A bare string statement *is* a docstring, and so is one after a shebang, a
+/// comment block, or a `from __future__` import — all of which precede real
+/// docstrings in real files.
+#[test]
+fn a_docstring_is_found_through_the_things_that_precede_one() {
+    let cases = [
+        // A shebang is a comment, so the docstring is still first.
+        (
+            "#!/usr/bin/env python3\n\"\"\"After a shebang.\"\"\"\n",
+            "After a shebang.",
+        ),
+        // A comment block, the `# Copyright` preamble of every real file.
+        (
+            "# Copyright\n# Someone\n\"\"\"After comments.\"\"\"\n",
+            "After comments.",
+        ),
+        // The one statement Python allows ahead of a module docstring.
+        (
+            "from __future__ import annotations\n\"\"\"After a future import.\"\"\"\n",
+            "After a future import.",
+        ),
+    ];
+    for (src, expected) in cases {
+        let (summary, _) = inline(src);
+        assert_eq!(
+            summary
+                .items
+                .iter()
+                .filter(|i| i.kind == ItemKind::Doc)
+                .map(|i| i.label.as_str())
+                .collect::<Vec<_>>(),
+            vec![expected],
+            "{src:?}"
+        );
+    }
+}
+
+/// A *later* string in the same body is not a docstring: Python's rule is "the
+/// first statement", and a summarizer that accepted any bare string would report
+/// every SQL blob and every unused literal.
+#[test]
+fn a_later_string_is_not_a_docstring() {
+    let src = "\"\"\"The real one.\"\"\"\nx = 1\n\"\"\"Not a docstring.\"\"\"\ny = 2\n";
+    let (summary, _) = inline(src);
+    let docs: Vec<&str> = summary
+        .items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Doc)
+        .map(|i| i.label.as_str())
+        .collect();
+    assert_eq!(docs, vec!["The real one."]);
+}
+
+/// A module with no docstring gets no `doc` item — the rule does not invent one.
+/// A *function's* docstring is not reported either: it documents a definition
+/// that is already an item, and is not structure of its own.
+#[test]
+fn only_a_module_or_class_docstring_is_an_item() {
+    let (summary, _) =
+        inline("import os\n\ndef f():\n    \"\"\"A function docstring.\"\"\"\n    return 1\n");
+    assert!(
+        !summary.items.iter().any(|i| i.kind == ItemKind::Doc),
+        "a function's docstring is not module or class structure: {:?}",
+        summary.items.iter().map(|i| &i.label).collect::<Vec<_>>()
+    );
+}
+
+/// `-k doc` selects exactly the docstrings, module first, and `-x` on one returns
+/// the bytes from its opening quotes.
+#[test]
+fn kind_filter_selects_the_docstrings() {
+    let opts = SummaryOptions {
+        kinds: vec![ItemKind::Doc],
+        ..Default::default()
+    };
+    let (summary, source) = summarize("python/service.py", &opts);
+    assert_eq!(
+        summary
+            .items
+            .iter()
+            .map(|i| i.label.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "Service discovery for the agent session transport.",
+            "Configuration for one session.",
+        ],
+        "-k doc must yield the module docstring and the class docstring"
+    );
+    assert!(summary.items.iter().all(|i| i.kind == ItemKind::Doc));
+    let module_doc = source.slice(summary.items[0].span);
+    assert!(module_doc.trim_end().ends_with("\"\"\""), "{module_doc:?}");
+}
+
 // ---------------------------------------------------------------- masking
 
 /// Nothing inside a comment, a docstring, a raw string, a byte string or an
@@ -498,6 +723,10 @@ fn masked_regions_contribute_no_items() {
     assert_eq!(
         shape("python/masking.py"),
         vec![
+            (
+                "doc".into(),
+                "Masking: nothing inside a comment or a literal becomes an item.".into()
+            ),
             ("import".into(), "re".into()),
             ("function".into(), "masking_shapes".into()),
             ("function".into(), "after_the_noise".into()),
@@ -627,10 +856,13 @@ fn beats_the_fallback_on_labels_and_kinds() {
             .expect("the fallback is registered")
             .summarize(&source, &SummaryOptions::default());
 
+        // `doc` is excluded for the same reason `import` is: its label is prose
+        // by design, so counting it against "every label is an identifier" would
+        // be measuring the wrong thing. There is exactly one per fixture.
         let named: Vec<_> = custom
             .items
             .iter()
-            .filter(|i| i.kind != ItemKind::Import)
+            .filter(|i| !matches!(i.kind, ItemKind::Import | ItemKind::Doc))
             .collect();
         let custom_bare = named.iter().filter(|i| bare(&i.label)).count();
         let fallback_bare = fallback.items.iter().filter(|i| bare(&i.label)).count();

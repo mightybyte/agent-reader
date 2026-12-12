@@ -64,6 +64,14 @@ pub enum ItemKind {
     /// of a Python file a reader looks for by name, and because `-k main` has to
     /// be able to ask for it.
     Main,
+    /// A module docstring, or a class's own.
+    ///
+    /// The one item whose label is prose rather than an identifier, because the
+    /// docstring *is* prose and quoting its opening line is what a reader wants
+    /// — `"""Masking: nothing inside a comment becomes an item."""` names the
+    /// file better than any single token could. That makes it the Python
+    /// analogue of a Markdown heading: the file describing itself.
+    Doc,
     // CI / build logs
     Section,
     Error,
@@ -116,6 +124,7 @@ impl ItemKind {
         ItemKind::Export,
         ItemKind::Declare,
         ItemKind::Main,
+        ItemKind::Doc,
         ItemKind::Section,
         ItemKind::Error,
         ItemKind::Warning,
@@ -157,6 +166,7 @@ impl ItemKind {
             ItemKind::Export => "export",
             ItemKind::Declare => "declare",
             ItemKind::Main => "main",
+            ItemKind::Doc => "doc",
             ItemKind::Section => "section",
             ItemKind::Error => "error",
             ItemKind::Warning => "warning",
@@ -209,6 +219,7 @@ impl ItemKind {
             ItemKind::Declare => 19,
             ItemKind::Method => 20,
             ItemKind::Main => 21,
+            ItemKind::Doc => 9,
             ItemKind::Variable => 28,
             ItemKind::Heading => 30,
             ItemKind::Unknown => 40,

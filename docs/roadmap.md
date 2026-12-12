@@ -763,6 +763,46 @@ invariants`): zero Python violations. The issue's third acceptance criterion —
 it does not, delete the implementation and keep the fallback" — is met, so the
 implementation stays.
 
+### Follow-up: the docstrings
+
+The first pass missed something a reader looks for before anything else — the
+module docstring. It is a string literal, so the masker blanked it and it never
+became an item; the file's own description was the one piece of its structure
+invisible to the summary.
+
+It is a `doc` item now, for the module and for each class. The rule is Python's
+own rather than a guess from prose: **a docstring is a string literal that is the
+first statement of a module or class body.** That test belongs in the summarizer,
+not the masker, and the reason is the same one that made the two masker rules
+work: the masker scans bytes without knowing whether it is inside a bracket, so a
+dict value and a docstring are indistinguishable there. The summarizer knows where
+logical lines begin, so a literal at a statement position *is* the statement.
+
+Measured on the same 2,762 files: **3,420 `doc` items, zero false positives.**
+Each is preceded by nothing but trivia (2,309), a class header (926), a
+`from __future__` import (1 — the one statement Python allows ahead of a module
+docstring), or a class header continued over several lines (1). None is preceded
+by code.
+
+Two things the implementation had to get right, and one bug the corpus found:
+
+- **The label is the summary line, not the literal.** A 40-line docstring would
+  otherwise put 40 lines into every `-o labels` record.
+- **The span covers the whole docstring**, so `-x` returns the literal itself and
+  not a fragment.
+- **Bug: the block scanner treated a literal as invisible.** A class whose body is
+  *only* a docstring got no body at all, so its docstring was not reported and the
+  class's span ended on its header line. A literal is content, whether it is the
+  first statement of a body or the `return """…"""` of a method — so it now both
+  starts the block and extends it to its closing line.
+- **Bug: the literal prefix leaked into the label.** `r"""Raw."""` labelled itself
+  `r"""Raw.` until the prefix was stripped with the quotes.
+
+The comparison metrics are unchanged (3.66 / 0.83 / 0.78 / 1.00): `doc` is not a
+kind the fallback's `section` items are a fair comparison for, exactly as
+`method` and `import` are not, so the harness excludes it the way §4 says to.
+
+
 ### What this cost, and what it says about Rust
 
 The summarizer is ~700 lines including its comments, and 32 integration tests

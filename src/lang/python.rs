@@ -69,8 +69,9 @@ impl Summarize for Python {
     fn summarize(&self, source: &Source, opts: &SummaryOptions) -> Summary {
         let mask = Mask::python(source.text());
         let mb = mask.masked().as_bytes();
-        // Only multi-line literals matter: a single-line one can never contain
-        // the newline the scanners are looking for.
+        // Multi-line literals are jumped over whole by the scanners below: a
+        // line inside a string is not a dedent, and a single-line literal can
+        // never contain the newline they are looking for.
         let multiline: Vec<Span> = mask
             .literals()
             .iter()
@@ -80,8 +81,18 @@ impl Summarize for Python {
                     .is_some_and(|bytes| bytes.contains(&b'\n'))
             })
             .collect();
+        // The docstrings, which the mask blanked like every other literal. They
+        // are read back from the original text, because a `doc` item's whole
+        // content is the prose the mask removed.
+        let docs = Docstrings::new(source, mask.literals());
 
-        let mut decls = collect(source, mb, &multiline, 0, mb.len(), 0, None);
+        let scan = Scan {
+            source,
+            mb,
+            multiline: &multiline,
+            docs: &docs,
+        };
+        let mut decls = collect(&scan, 0, mb.len(), 0, None);
         decls.sort_by_key(|d| (d.span.start, d.span.end));
         let imports = decls.iter().filter(|d| d.kind == ItemKind::Import).count();
         let decls = merge_imports(decls);
@@ -154,6 +165,70 @@ impl Decl {
     }
 }
 
+/// The docstrings among a file's multi-line literals.
+///
+/// Python's rule for a docstring is exact and narrow: it is a string literal
+/// that **is** a statement — the first one in a module or a class body — rather
+/// than part of an expression. So the test is not "does this look like prose"
+/// but "does a statement begin here", which is a question the summarizer can
+/// already answer because it scans logical lines.
+///
+/// The masker cannot answer it. Blanking runs over the file without knowing
+/// whether it is inside a bracket, so a literal argument on its own line and a
+/// dict value are indistinguishable from a docstring there. Here,
+/// [`Stmt::content`] is the first non-space byte of a *logical line*, so a
+/// literal beginning there is at statement position by construction.
+struct Docstrings {
+    spans: Vec<Span>,
+    /// The prose of each span, in the same order: the docstring with its quotes
+    /// stripped, collapsed to one line and truncated. Computed once because a
+    /// `doc` item's label is exactly this, and a class body's docstring is
+    /// reached through the same lookup as the module's.
+    labels: Vec<String>,
+}
+
+impl Docstrings {
+    fn new(source: &Source, multiline: &[Span]) -> Docstrings {
+        Docstrings {
+            spans: multiline.to_vec(),
+            labels: multiline
+                .iter()
+                .map(|s| doc_label(source.slice(*s)))
+                .collect(),
+        }
+    }
+
+    /// The first literal starting at or after `at`, with its label.
+    fn first_at_or_after(&self, at: usize) -> Option<(Span, &str)> {
+        let i = self.spans.partition_point(|s| s.end <= at);
+        let span = *self.spans.get(i)?;
+        let label = self.labels.get(i)?.as_str();
+        Some((span, label))
+    }
+}
+
+/// The label for a docstring: its opening prose, quotes stripped, collapsed to
+/// one line.
+///
+/// `"""Masking: nothing inside a comment becomes an item."""` becomes
+/// `Masking: nothing inside a comment becomes an item.` A multi-paragraph
+/// docstring takes its first non-empty line, which is the summary line by
+/// universal convention — and the only alternative, the whole docstring, would
+/// be hundreds of characters in every report and every `-o labels` record.
+fn doc_label(raw: &str) -> String {
+    // A prefixed literal — `r"""…"""`, `u'''…'''`, `rb"""…"""` — puts its prefix
+    // before the quotes, and the prefix is part of the delimiter rather than the
+    // prose. Stripping only the quotes left `r"""Raw docstring.` as the label.
+    let body = raw.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+    let body = body.trim_matches(['\'', '"']);
+    // The opening line first, since `"""Summary line.` is the common shape.
+    let first = body.lines().map(str::trim).find(|l| !l.is_empty());
+    match first {
+        Some(line) => truncate(&collapse(line), 120),
+        None => "<docstring>".to_owned(),
+    }
+}
+
 /// One logical line: the unit Python's grammar is built from.
 ///
 /// `start` is the first byte of the line's first physical line, indentation
@@ -179,7 +254,124 @@ struct Block {
     resume: usize,
 }
 
+// ---- scan context ----
+
+/// The per-file state every scanning pass needs.
+///
+/// Grouped rather than passed as four arguments each: `collect`, `next_stmt` and
+/// `block` all take the masked text, the multi-line literal spans and the
+/// docstrings, and a function whose signature grows with each new scanning rule
+/// is a function nobody can read the call site of.
+struct Scan<'a> {
+    source: &'a Source,
+    /// The masked text. Comments and literals are spaces; newlines are kept, so
+    /// every offset here is an offset in the original file.
+    mb: &'a [u8],
+    /// Spans of the literals that contain a newline, in file order. A line
+    /// inside one of these is data, not a line boundary.
+    multiline: &'a [Span],
+    /// The docstrings, which are the only literals that are also structure.
+    docs: &'a Docstrings,
+}
+
+impl<'a> Scan<'a> {
+    /// The next logical line at or after `i`, plus the offset to resume from.
+    fn next_stmt(&self, i: usize, end: usize) -> Option<(Stmt, usize)> {
+        next_stmt(self.mb, self.multiline, i, end)
+    }
+
+    /// The indented body following a header line.
+    fn block(&self, after: usize, end: usize, header_indent: usize) -> Option<Block> {
+        block(self.mb, self.multiline, after, end, header_indent)
+    }
+}
+
 // ---- statement scanning ----
+
+/// Look for a docstring at the start of the body `[start, end)`, and report it
+/// plus the offset to resume scanning from.
+///
+/// The probe reads the *original* text, because the mask erased exactly the bytes
+/// being looked for. A literal is accepted only when it is the body's first
+/// statement:
+///
+/// * nothing but whitespace, `#` comments and blank lines may precede it (a
+///   shebang is a comment, so a script's first line is skipped for free);
+/// * its first line must be at the body's own indentation, which it is by
+///   construction here — the caller passes the body's start.
+///
+/// The check is deliberately asymmetric. Missing a docstring is the bug this
+/// exists to fix; reporting a non-docstring costs one `doc` item a reader can see
+/// and ignore. So the rule leans towards accepting, and follows Python's
+/// practical shape rather than PEP 257's letter: a bare string statement at the
+/// top is a docstring, and so is one that follows a `__future__` import.
+fn probe_docstring(scan: &Scan<'_>, start: usize, end: usize, depth: u16) -> Option<(Decl, usize)> {
+    // The literals are the only record of where a masked string began, so the
+    // probe walks them rather than the masked bytes: from the body's start, the
+    // first literal that has nothing but whitespace, comments and blank lines
+    // before it is the docstring candidate.
+    let first = scan.docs.first_at_or_after(start)?;
+    let (span, label) = first;
+    if span.end > end {
+        return None;
+    }
+    // Everything between the body's start and the literal must be trivia: the
+    // mask blanked comments, so checking the *masked* bytes there is exactly the
+    // test "nothing but comments and blank lines preceded it". A `__future__`
+    // import is the one exception and is skipped below.
+    let before = &scan.mb[start.min(span.start)..span.start];
+    if !before.iter().all(|b| b.is_ascii_whitespace()) {
+        // A `__future__` import is the one statement Python allows ahead of a
+        // module docstring.
+        if !future_import_before(scan.mb, start, span.start) {
+            return None;
+        }
+    }
+    // The statement ends on the literal's closing line, and nothing but a
+    // comment may follow it — a literal followed by code is an expression, not a
+    // docstring.
+    let stmt_end = line_content_end(scan.mb, span.end, end);
+    if scan
+        .mb
+        .get(span.end..stmt_end)
+        .is_some_and(|rest| rest.iter().any(|b| !b.is_ascii_whitespace()))
+    {
+        return None;
+    }
+    let line_start = line_start_of(scan.mb, span.start);
+    let decl = Decl::new(ItemKind::Doc, label, Span::new(line_start, stmt_end), depth);
+    Some((decl, line_after(scan.mb, stmt_end, end)))
+}
+
+/// Offset of the first byte of the line containing `p`.
+fn line_start_of(mb: &[u8], p: usize) -> usize {
+    let mut j = p;
+    while j > 0 && mb[j - 1] != b'\n' {
+        j -= 1;
+    }
+    j
+}
+
+/// Is every statement between `start` and `before` a `from __future__ import`?
+fn future_import_before(mb: &[u8], start: usize, before: usize) -> bool {
+    let mut p = start;
+    let mut saw_any = false;
+    while p < before {
+        let mut c = p;
+        while c < before && matches!(mb[c], b' ' | b'\t' | b'\r' | b'\n') {
+            c += 1;
+        }
+        if c >= before {
+            break;
+        }
+        if !mb[c..before].starts_with(b"from __future__ import") {
+            return false;
+        }
+        saw_any = true;
+        p = line_after(mb, c, before);
+    }
+    saw_any
+}
 
 /// Walk `[start, end)` as a sequence of logical lines and report the definitions
 /// among them.
@@ -189,18 +381,32 @@ struct Block {
 /// means "take it from the first statement", which makes a pasted, uniformly
 /// indented fragment summarizable instead of empty.
 fn collect(
-    source: &Source,
-    mb: &[u8],
-    multiline: &[Span],
+    scan: &Scan<'_>,
     start: usize,
     end: usize,
     depth: u16,
     base: Option<usize>,
 ) -> Vec<Decl> {
+    // A local binding, so the classification arms below read exactly as they
+    // did before the scan state was grouped.
+    let mb = scan.mb;
     let mut decls: Vec<Decl> = Vec::new();
+
+    // A docstring is the *first statement* of a module or a class body, by
+    // Python's own rule — and the masker blanked it into whitespace, so
+    // [`next_stmt`] would never see it as a statement. It is probed for here,
+    // before the statement loop, and the loop then resumes past its last line:
+    // that is also what makes "first" true, since no other position is ever
+    // probed.
+    let mut start = start;
+    if let Some((decl, after)) = probe_docstring(scan, start, end, depth) {
+        decls.push(decl);
+        start = after;
+    }
+
     let base = match base {
         Some(b) => b,
-        None => match next_stmt(mb, multiline, start, end) {
+        None => match scan.next_stmt(start, end) {
             Some((stmt, _)) => stmt.indent,
             None => return decls,
         },
@@ -210,7 +416,7 @@ fn collect(
     // First line of the decorator run in progress, if any.
     let mut decorator: Option<usize> = None;
 
-    while let Some((stmt, next)) = next_stmt(mb, multiline, i, end) {
+    while let Some((stmt, next)) = scan.next_stmt(i, end) {
         i = next;
 
         // Anything deeper belongs to the body of a compound statement — one we
@@ -232,7 +438,7 @@ fn collect(
 
         match word_at(mb, stmt.content) {
             b"def" => {
-                let body = block(mb, multiline, next, end, stmt.indent);
+                let body = scan.block(next, end, stmt.indent);
                 decls.push(def_decl(
                     mb,
                     &stmt,
@@ -245,7 +451,7 @@ fn collect(
             b"async" => {
                 let q = skip_spaces(mb, stmt.content + 5, stmt.end);
                 if word_at(mb, q) == b"def" {
-                    let body = block(mb, multiline, next, end, stmt.indent);
+                    let body = scan.block(next, end, stmt.indent);
                     decls.push(def_decl(
                         mb,
                         &stmt,
@@ -257,7 +463,7 @@ fn collect(
                 }
             }
             b"class" => {
-                let body = block(mb, multiline, next, end, stmt.indent);
+                let body = scan.block(next, end, stmt.indent);
                 let span = Span::new(span_start, body.as_ref().map_or(stmt.end, |b| b.end));
                 let (name, after) = take_ident(mb, stmt.content + 5, stmt.end);
                 let mut decl = Decl::new(
@@ -275,13 +481,12 @@ fn collect(
                 }
                 decls.push(decl);
                 if let Some(body) = body {
-                    let inner = next_stmt(mb, multiline, body.start, body.end)
+                    let inner = scan
+                        .next_stmt(body.start, body.end)
                         .map(|(s, _)| s.indent)
                         .unwrap_or(stmt.indent + 1);
                     decls.extend(collect(
-                        source,
-                        mb,
-                        multiline,
+                        scan,
                         body.start,
                         body.resume,
                         depth + 1,
@@ -305,8 +510,8 @@ fn collect(
                 }
                 decls.push(decl);
             }
-            b"if" if is_main_guard(source, mb, &stmt) => {
-                let body = block(mb, multiline, next, end, stmt.indent);
+            b"if" if is_main_guard(scan.source, mb, &stmt) => {
+                let body = scan.block(next, end, stmt.indent);
                 let span = Span::new(span_start, body.as_ref().map_or(stmt.end, |b| b.end));
                 decls.push(Decl::new(ItemKind::Main, "__main__", span, depth));
                 if let Some(body) = body {
@@ -461,13 +666,23 @@ fn block(
 
     while p < end {
         if let Some(span) = literal_at(multiline, p) {
-            // The literal's last line is content, so the block must cover it.
-            // Skipping the literal without this leaves a `return """…"""`'s
-            // closing line outside every item — a real gap, not a whitespace
-            // one, which is the direction that hides code.
-            if start.is_some() {
-                last_end = last_end.max(line_content_end(mb, span.end, end));
+            // A literal is content, whether it is the first statement of the
+            // body (a docstring) or a later one (`return """…"""`). Two things
+            // follow, and both were defects before they were rules:
+            //
+            // * It *starts* the block when nothing has yet. Skipping it without
+            //   this made a class whose body is just a docstring summarise to "no
+            //   body", so the docstring was not reported and the class's span
+            //   ended on its header line.
+            // * It extends the block to its closing line. Otherwise the line
+            //   holding the closing `"""` belonged to no item — a real gap, not a
+            //   whitespace one, which is the direction that hides code.
+            let line_start = line_start_of(mb, span.start);
+            if width(&mb[line_start..span.start]) <= header_indent {
+                break;
             }
+            start.get_or_insert(line_start);
+            last_end = last_end.max(line_content_end(mb, span.end, end));
             p = line_after(mb, span.end.min(end), end);
             continue;
         }
