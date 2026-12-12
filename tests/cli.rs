@@ -135,7 +135,15 @@ fn exit_two_on_an_error() {
 fn list_formats_lists_every_format() {
     let out = run(&["--list-formats"]);
     assert_eq!(out.status, 0);
-    for name in ["haskell", "gha", "ci-log", "markdown", "javascript", "text"] {
+    for name in [
+        "haskell",
+        "gha",
+        "ci-log",
+        "markdown",
+        "javascript",
+        "rust",
+        "text",
+    ] {
         assert!(
             out.stdout.contains(name),
             "--list-formats must mention {name}: {}",
@@ -170,9 +178,69 @@ fn every_listed_kind_is_accepted_by_k() {
             out.stderr
         );
     }
-    for kind in ["job", "step", "interface", "method", "const", "export", "declare"] {
+    for kind in [
+        "job", "step", "interface", "method", "const", "export", "declare", "struct", "impl",
+        "trait", "mod", "macro", "static",
+    ] {
         assert!(kinds.iter().any(|k| k == kind), "{kind} is missing from {kinds:?}");
     }
+}
+
+/// A Rust file is summarized by the `rust` format, and its `fn`s are separate
+/// items rather than one flat region per `impl`.
+///
+/// This is the issue's acceptance criterion driven through the real binary:
+/// `agr` on an impl-heavy `.rs` reports each `fn` as its own item nested under
+/// its `impl`.
+#[test]
+fn rust_files_are_summarized_with_fns_nested_under_impls() {
+    let fixture = path("rust/basic.rs");
+    let out = run(&[&fixture]);
+    assert_eq!(out.status, 0, "stderr: {}", out.stderr);
+    assert!(
+        out.stdout.contains("(rust)"),
+        "detection must claim .rs: {}",
+        out.stdout
+    );
+
+    // Each method of `impl<T> Pool<T>` is its own item, indented one level in:
+    // the report's nesting is what distinguishes this from the fallback.
+    // A nested item's report line is `    <lines>  <label>`: four spaces of
+    // depth against a top-level item's one.
+    let nested: Vec<&str> = out
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("    ") && !l.starts_with("-- "))
+        .filter_map(|l| l.trim().split_once("  ").map(|(_, label)| label))
+        .collect();
+    for name in ["new", "open", "close", "len", "is_empty"] {
+        assert!(
+            nested.contains(&name),
+            "{name} must be a nested item, not a flat line: {}",
+            out.stdout
+        );
+    }
+    assert!(out.stdout.contains("Pool<T>"), "{}", out.stdout);
+    assert!(
+        out.stdout.contains("fmt::Display for Session"),
+        "an impl label carries the trait and the type: {}",
+        out.stdout
+    );
+
+    // `-k function` returns exactly the function declarations, methods included.
+    let funcs = run(&["-k", "function", "-o", "labels", &fixture]);
+    assert_eq!(funcs.status, 0, "stderr: {}", funcs.stderr);
+    let labels: Vec<&str> = funcs
+        .stdout
+        .lines()
+        .filter_map(|l| l.split('\t').next())
+        .collect();
+    assert!(labels.contains(&"open"), "{labels:?}");
+    assert!(labels.contains(&"free_function"), "{labels:?}");
+    assert!(
+        !labels.contains(&"Pool"),
+        "an impl is not a function: {labels:?}"
+    );
 }
 
 /// A TypeScript file is summarized by the `javascript` format, and `-k function`

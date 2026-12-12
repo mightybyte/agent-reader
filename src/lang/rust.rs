@@ -91,7 +91,7 @@ impl Summarize for Rust {
 
     fn summarize(&self, source: &Source, opts: &SummaryOptions) -> Summary {
         let mask = Mask::rust(source.text());
-        let mut decls = collect_region(source, &mask, 0, source.text().len(), 0);
+        let mut decls = collect_region(&mask, 0, source.text().len(), 0);
         decls.sort_by_key(|d| (d.span.start, d.span.end));
         let decls = merge_uses(decls);
 
@@ -140,7 +140,7 @@ impl Summarize for Rust {
 /// starting one depth in. A `struct` or `enum` body is *not* descended into: its
 /// fields are a field list, not items, and reporting them would cost one item
 /// per field on exactly the files where the summary is already longest.
-fn collect_region(source: &Source, mask: &Mask, start: usize, end: usize, depth: u16) -> Vec<Decl> {
+fn collect_region(mask: &Mask, start: usize, end: usize, depth: u16) -> Vec<Decl> {
     let mb = mask.masked().as_bytes();
     let mut out: Vec<Decl> = Vec::new();
     let mut i = start;
@@ -178,7 +178,7 @@ fn collect_region(source: &Source, mask: &Mask, start: usize, end: usize, depth:
         if matches!(head.kind, ItemKind::Impl | ItemKind::Trait | ItemKind::Mod) {
             if let Some(open) = head.body {
                 if let Some(close) = bracket_end(mb, open, end) {
-                    out.extend(collect_region(source, mask, open + 1, close, depth + 1));
+                    out.extend(collect_region(mask, open + 1, close, depth + 1));
                 }
             }
         }
@@ -315,7 +315,6 @@ fn item_head(mb: &[u8], p: usize, end: usize) -> Scan {
 
     // Modifiers, in any order. Each is consumed only as a whole word, so
     // `publisher` is not `pub` and `constant` is not `const`.
-    let mut q = q;
     loop {
         let word = word_at(mb, q, end);
         let after = q + word.len();
