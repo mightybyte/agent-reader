@@ -12,12 +12,14 @@ navigable without loading it.
 
 ```
 $ agr src/Servant/API/Verbs.hs
-src/Servant/API/Verbs.hs (haskell) 225 lines, 52 items
+src/Servant/API/Verbs.hs (haskell) 225 lines, 47 items
   language=haskell
-  [29 type, 9 instance, 6 import, 4 pragma, 2 data, 1 module, 1 class]
+  [29 type, 9 instance, 4 pragma, 2 data, 1 module, 1 import, 1 class]
 
 -- module
    6-10  Servant.API.Verbs
+-- import
+  12-29  Data.Kind, Data.Proxy, Data.Typeable, GHC.Generics, GHC.TypeLits, Network.HTTP.Types.Method
 -- data
   36-37  Verb
   42-43  NoContentVerb
@@ -42,7 +44,7 @@ ci.log (ci-log) 545210 lines, 5 items
 
 | Format | Detected by | Items |
 | --- | --- | --- |
-| `haskell` | `.hs`, `.lhs`, `.hs-boot`, `.hsig`, content | modules, pragmas, imports, data/newtype/type/family/class/instance, functions, signatures, fixities, pattern synonyms, foreign imports |
+| `haskell` | `.hs`, `.lhs`, `.hs-boot`, `.hsig`, content | modules, pragmas, the import section, data/newtype/type/family/class/instance, functions, signatures, fixities, pattern synonyms, foreign imports |
 | `gha` | content: run header + `JOB LOG:` sections | jobs, failed steps, errors, warnings, failures, run header |
 | `gha-job` | content: `##[group]` steps + Actions framing, no run header | failed steps, errors, warnings, failures |
 | `ci-log` | `.log`, `.out`, `.txt`, content | errors, warnings, test failures, sections, notes |
@@ -228,6 +230,9 @@ The declarations of one module, no imports:
 agr -k data,class,instance,function --no-noise Foo.hs
 ```
 
+Every `import` in the file is one item, so `-k` is enough to be rid of the whole
+section; see [the import list is one item](#the-import-list-is-one-item).
+
 ## Design notes
 
 ### Byte offsets are the primitive; lines are derived
@@ -269,6 +274,28 @@ A type signature is not a separate item. `foo :: Int -> Int` followed by
 `extras.signature = true`. That is what a reader wants: the type and the body
 together. A signature with no definition (common in `.hsig` files and
 mid-refactor) is still reported on its own.
+
+### The import list is one item
+
+One entry per `import` line is noise. Imports are setup between the module
+header and the code — a reader scanning a summary is looking for the data
+types, the class or the function, not for `Data.Text` — and on a file with
+thirty imports they spend thirty lines of report and thirty units of
+`--max-items` before the first real declaration. So the import list is
+reported as one item:
+
+```
+-- import
+  12-29  Data.Kind, Data.Proxy, Data.Typeable, GHC.Generics, GHC.TypeLits, Network.HTTP.Types.Method
+```
+
+The section stays addressable. Its span covers every import line, blanks and
+interior comments included, so `-x kind:import` returns exactly the bytes the
+separate items used to, `-x line:7` still finds it, and the label names the
+modules (truncated at 120 characters, with `extras.import_count` keeping the
+count). Only *adjacent* imports merge: a pragma or a declaration in the middle
+keeps the two groups as separate items, so a merged span never swallows
+something that is not an import.
 
 ### Deduplication with counts
 
