@@ -23,6 +23,19 @@ pub struct Mask {
     /// erased. Recording the spans lets a summarizer read the original bytes
     /// back without re-scanning.
     literals: Vec<Span>,
+    /// Spans of every comment, in file order, terminator excluded.
+    ///
+    /// Only the shell masker fills this. A shell summarizer labels a banner
+    /// from the comment's *text*, which the mask has just blanked, so it needs
+    /// the spans — and telling a comment from a heredoc body by "the masked
+    /// line is blank" is exactly the confusion heredoc masking exists to
+    /// prevent.
+    comments: Vec<Span>,
+    /// Spans of heredoc bodies, terminator line included, opener excluded.
+    ///
+    /// Data, not structure: everything here was blanked so that a `}` or a
+    /// line-start `#` inside the body cannot be read as shell.
+    heredocs: Vec<Span>,
 }
 
 impl Mask {
@@ -41,6 +54,16 @@ impl Mask {
     /// fill this; Haskell and the no-op mask leave it empty.
     pub fn literals(&self) -> &[Span] {
         &self.literals
+    }
+
+    /// Spans of every comment, in file order.
+    pub fn comments(&self) -> &[Span] {
+        &self.comments
+    }
+
+    /// Spans of every heredoc body, in file order.
+    pub fn heredocs(&self) -> &[Span] {
+        &self.heredocs
     }
 
     /// Build a mask for Haskell source.
@@ -148,6 +171,8 @@ impl Mask {
                 .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
             pragmas,
             literals: Vec::new(),
+            comments: Vec::new(),
+            heredocs: Vec::new(),
         }
     }
 
@@ -157,6 +182,8 @@ impl Mask {
             masked: text.to_owned(),
             pragmas: Vec::new(),
             literals: Vec::new(),
+            comments: Vec::new(),
+            heredocs: Vec::new(),
         }
     }
 
@@ -166,7 +193,10 @@ impl Mask {
     }
 }
 
-fn blank(out: &mut [u8], start: usize, end: usize) {
+/// Blank `out[start..end]`, preserving newlines so offsets stay aligned.
+///
+/// Shared with `lang::shell`'s masker, which blanks the same way.
+pub(crate) fn blank(out: &mut [u8], start: usize, end: usize) {
     let lo = start.min(out.len());
     let hi = end.min(out.len());
     for byte in &mut out[lo..hi] {
@@ -625,9 +655,10 @@ fn javascript_mask(text: &str, jsx: bool) -> Mask {
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
         pragmas: Vec::new(),
         literals,
+        comments: Vec::new(),
+        heredocs: Vec::new(),
     }
 }
-
 enum JsxStart {
     /// `<>…</>`
     Fragment,
