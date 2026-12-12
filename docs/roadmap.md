@@ -472,6 +472,51 @@ into the following item, doc comments folded in. Masking: `//`, `/* */` (nested
 — Rust allows it), raw strings `r#"…"#`, char literals, lifetimes vs char
 literals (the `'a` ambiguity, same trap as Haskell primes).
 
+**Landed.** Format name `rust`; items as specified, plus `mod` as a kind of its
+own. `fn`s nest one level under their `impl` or `trait`, which is the whole
+point: the `impl`-body collapse is what put Rust at 32.5%. The masker handles
+all three hazards (nested block comments, raw strings by hash count, the `'a`
+lifetime/char-literal ambiguity). Two additions the corpus forced:
+`unsafe extern "C" { … }` and macro bodies (`thread_local! { … }`,
+`bitflags! { … }`) are *skipped* rather than scanned, because their contents are
+tokens and not module items; and a Rust string may span lines, so an
+unterminated one resynchronises at the first column-0 declaration *only when it
+never closes* — making that a stop condition truncated strings whose content is
+Rust source, which is most of a test file.
+
+The §4 harness is `cargo run --release --example compare -- -t rust <dir>`.
+Real baseline on 3,913 files from `~/.cargo/registry`:
+
+| corpus | files | items | sections | R | boundary recall | boundary precision | IoU | label quality | junk rate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| rs | 3,913 | 142,233 | 157,262 | 1.11 | 0.39 | 0.36 | 0.49 | 0.91 | 0.04 |
+
+Label quality 0.91 against the fallback's ~0.0 is the acceptance shape; the 9%
+that are not bare names are `impl` labels carrying a trait and a type, which §3
+asks for by name. R = 1.11 against TypeScript's 1.67 is expected rather than a
+weakness: Rust's top level is denser, so the fallback over-segments less.
+
+**The §3 column-0 metric does not reproduce.** §3 put Rust at 32.5% of column-0
+brace openers beginning a section. On these 700 files the same detector gives
+28.1% for `rust` and 27.8% for the fallback — no gap — because the denominator is
+dominated by lines that are not declarations: a bare `{`, a `use a::{`
+continuation, the tail of a multi-line `-> Result<(), Error>` signature, and
+macro bodies. §3 measured 781 hand-written files with a different regex, so the
+two numbers are not comparable and this document does not claim 32.5% → X.
+
+The structure that metric was a proxy for *is* measurable, and it moves. For
+every `fn` reported inside an `impl`, does the fallback start a section at the
+same line?
+
+| | n | fallback starts a section there |
+| --- | ---: | ---: |
+| `fn` inside an `impl` | 8,714 | **66.7%** |
+| free `fn` | 5,624 | 41.3% |
+
+A third of methods are not region starts for the fallback. Span invariants hold
+on all 3,913 files (`cargo run --example invariants`): zero Rust violations.
+Coverage: `lang/rust.rs` 94.9%, `scan.rs` 91.4%, total 92.9%.
+
 ### Phase 8 — Nix
 
 **0.9% of reads, 282 files / 3 MB, median 96 lines.** Small volume, but the
