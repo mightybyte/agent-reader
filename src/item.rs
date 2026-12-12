@@ -37,6 +37,26 @@ pub enum ItemKind {
     Step,
     // Markdown
     Heading,
+    // JavaScript / TypeScript
+    /// `interface Foo { … }`
+    Interface,
+    /// `type Foo = …`
+    TypeDecl,
+    /// `enum Foo { … }` and `const enum`
+    Enum,
+    /// `class Foo { … }`
+    Class,
+    /// A method inside a class or object literal.
+    Method,
+    /// `const x = …` / `let` / `var` at module scope.
+    Variable,
+    /// A `namespace` (or the legacy `module`) block.
+    Namespace,
+    /// A re-export: `export { a } from './b'`, `export * from '…'`,
+    /// `export default …`.
+    Export,
+    /// An ambient `declare …` statement.
+    Declare,
     // CI / build logs
     Section,
     Error,
@@ -48,6 +68,54 @@ pub enum ItemKind {
 }
 
 impl ItemKind {
+    /// Every kind, in the order `--list-formats` prints them.
+    ///
+    /// One list, used by both the CLI's kind parser and the `--list-formats`
+    /// report, because two lists drift. The drift is not hypothetical: `job` and
+    /// `step` were emitted by the Actions summarizers while both hand-written
+    /// lists omitted them, so `agr -k step run.log` exited 2 with "unknown item
+    /// kind" for an item the tool had just printed. A kind that a summarizer can
+    /// emit must be a kind `-k` accepts, and the only way to guarantee that is to
+    /// have one list.
+    pub const ALL: &'static [ItemKind] = &[
+        ItemKind::Module,
+        ItemKind::Pragma,
+        ItemKind::Import,
+        ItemKind::Data,
+        ItemKind::Newtype,
+        ItemKind::TypeAlias,
+        ItemKind::TypeFamily,
+        ItemKind::TypeInstance,
+        ItemKind::TypeClass,
+        ItemKind::Instance,
+        ItemKind::Function,
+        ItemKind::Signature,
+        ItemKind::PatternSynonym,
+        ItemKind::ForeignImport,
+        ItemKind::Fixity,
+        ItemKind::Default,
+        ItemKind::Deriving,
+        ItemKind::OtherDecl,
+        ItemKind::Job,
+        ItemKind::Step,
+        ItemKind::Heading,
+        ItemKind::Interface,
+        ItemKind::TypeDecl,
+        ItemKind::Enum,
+        ItemKind::Class,
+        ItemKind::Method,
+        ItemKind::Variable,
+        ItemKind::Namespace,
+        ItemKind::Export,
+        ItemKind::Declare,
+        ItemKind::Section,
+        ItemKind::Error,
+        ItemKind::Warning,
+        ItemKind::Failure,
+        ItemKind::Note,
+        ItemKind::Unknown,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             ItemKind::Module => "module",
@@ -71,6 +139,15 @@ impl ItemKind {
             ItemKind::Job => "job",
             ItemKind::Step => "step",
             ItemKind::Heading => "heading",
+            ItemKind::Interface => "interface",
+            ItemKind::TypeDecl => "type",
+            ItemKind::Enum => "enum",
+            ItemKind::Class => "class",
+            ItemKind::Method => "method",
+            ItemKind::Variable => "const",
+            ItemKind::Namespace => "namespace",
+            ItemKind::Export => "export",
+            ItemKind::Declare => "declare",
             ItemKind::Section => "section",
             ItemKind::Error => "error",
             ItemKind::Warning => "warning",
@@ -111,6 +188,18 @@ impl ItemKind {
             ItemKind::OtherDecl => 27,
             ItemKind::Job => 3,
             ItemKind::Step => 4,
+            // Ranked with the Haskell declaration kinds: a reader looking at a
+            // TypeScript file wants the interfaces and functions before the
+            // bindings, and the bindings before nothing at all.
+            ItemKind::Interface => 15,
+            ItemKind::TypeDecl => 16,
+            ItemKind::Enum => 17,
+            ItemKind::Namespace => 18,
+            ItemKind::Class => 14,
+            ItemKind::Export => 12,
+            ItemKind::Declare => 19,
+            ItemKind::Method => 20,
+            ItemKind::Variable => 28,
             ItemKind::Heading => 30,
             ItemKind::Unknown => 40,
         }

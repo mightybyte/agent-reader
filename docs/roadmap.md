@@ -313,6 +313,39 @@ label is a bare identifier, and `-k function` yields exactly the function
 declarations. If it cannot clear that bar, delete the custom implementation and
 keep the fallback.
 
+**Landed.** Format name `javascript`; items as specified, plus `method` and
+`export` as kinds of their own. The masker handles all four hazards
+(comments/strings, nested template substitutions, JSX children, `/` and `<`
+ambiguity). Two additions the measurement forced: wrapper functions
+(`(() => { … })()` and `var x = (function () { … })()`) have their bodies
+scanned, because that is where a whole CommonJS module lives; and a column-0
+declaration resynchronises out of an unterminated JSX block, so a misidentified
+element cannot blank the rest of the module.
+
+The §4 harness is `cargo run --release --example compare -- -t javascript <dir>`.
+Real baseline on 2,156 files from five repositories, custom against fallback:
+
+| corpus | files | items | sections | R | boundary recall | boundary precision | IoU | label quality | junk rate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| js | 57 | 725 | 557 | 0.77 | 0.33 | 0.42 | 0.39 | 0.98 | 0.13 |
+| ts | 1,661 | 9,452 | 15,770 | 1.67 | 0.54 | 0.33 | 0.71 | 1.00 | 0.15 |
+| tsx | 438 | 1,314 | 2,890 | 2.20 | 0.53 | 0.24 | 0.71 | 0.99 | 0.10 |
+| **total** | **2,156** | **11,491** | **19,217** | **1.67** | **0.53** | **0.32** | **0.69** | **1.00** | **0.15** |
+
+Label quality 1.00 against the fallback's ~0.0 is the acceptance criterion being
+met: the fallback labels regions `const ws = new URL(wsUrl);` and the summarizer
+labels them `ws`. R = 1.67 against the indicative 1.40 is the same direction as
+the regex estimate and larger, which is expected — the fallback splits a class
+body and an import block into one section per paragraph. Boundary recall 0.53
+with IoU 0.69 is the calibration §4 records for Haskell (0.40 / 0.85), so the
+harness is not chasing boundary agreement at IoU's expense. The `.js` IoU of
+0.39 is the one genuine weakness and it is structural rather than lexical:
+wrapper contents are reported one level deeper than the fallback's flat
+sections. On the 267-file hand-written sample in `~/code` it is 0.79.
+
+Span invariants hold on all 19,543 files of `~/code`
+(`cargo run --example invariants`): zero TypeScript/JavaScript violations.
+
 ### Phase 3 — Python
 
 **1.7% of reads, 2,758 files / 48 MB.** Ranked third on demand, but first on

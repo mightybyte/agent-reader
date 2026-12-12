@@ -16,6 +16,13 @@ use crate::source::Span;
 pub struct Mask {
     masked: String,
     pragmas: Vec<Span>,
+    /// Spans of the string literals the masker blanked, in file order.
+    ///
+    /// Blanking is the right thing for structure scanning and the wrong thing
+    /// for labels: `import x from './mod'` needs the `./mod` that the mask just
+    /// erased. Recording the spans lets a summarizer read the original bytes
+    /// back without re-scanning.
+    literals: Vec<Span>,
 }
 
 impl Mask {
@@ -26,6 +33,14 @@ impl Mask {
     /// Spans of every `{-# ... #-}` pragma, in file order.
     pub fn pragmas(&self) -> &[Span] {
         &self.pragmas
+    }
+
+    /// Spans of every string literal, in file order.
+    ///
+    /// Only the summarizers that record literal spans (JavaScript/TypeScript)
+    /// fill this; Haskell and the no-op mask leave it empty.
+    pub fn literals(&self) -> &[Span] {
+        &self.literals
     }
 
     /// Build a mask for Haskell source.
@@ -132,6 +147,7 @@ impl Mask {
             masked: String::from_utf8(out)
                 .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
             pragmas,
+            literals: Vec::new(),
         }
     }
 
@@ -140,7 +156,13 @@ impl Mask {
         Mask {
             masked: text.to_owned(),
             pragmas: Vec::new(),
+            literals: Vec::new(),
         }
+    }
+
+    /// Mask for JavaScript and TypeScript, optionally with JSX.
+    pub fn javascript(text: &str, jsx: bool) -> Mask {
+        javascript_mask(text, jsx)
     }
 }
 
@@ -261,9 +283,659 @@ pub fn truncate(s: &str, max: usize) -> String {
     out
 }
 
+// ---- JavaScript / TypeScript masking ----
+
+/// One frame of the JavaScript masker's state stack.
+///
+/// The stack *is* the state. The interesting cases — a `}` closing a template
+/// substitution, a `<` opening JSX inside a substitution, a `>` ending a tag
+/// whose children are then prose — are precisely the ones a single scan
+/// position cannot express.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum JsFrame {
+    /// Ordinary code. `depth` counts `{`/`}` so a frame opened by `${` or a JSX
+    /// `{` knows which `}` closes it; `ret` says where that lands.
+    Code { depth: u32, ret: Ret },
+    /// Template-literal text between backticks. `open` is the offset of the
+    /// opening backtick, for the literal span.
+    Template { open: usize },
+    /// A JSX element's children: prose, not code.
+    JsxChildren,
+    /// Inside a JSX tag's markup: `<div className="x" onClick={f} />`.
+    JsxTag {
+        closing: bool,
+        self_closing: bool,
+        /// Byte offset of the `<`, so a misidentified tag can be restored.
+        open: usize,
+    },
+}
+
+/// Where a `}` that closes a [`JsFrame::Code`] frame returns to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Ret {
+    Root,
+    Template,
+    Jsx,
+}
+
+/// Keywords after which `/` opens a regular expression rather than dividing.
+///
+/// This is an allow-list rather than a deny-list because the deny side —
+/// identifiers, numbers, `)`, `]`, literals — is what makes it safe: those can
+/// end an expression, so a `/` after them is division. Getting that direction
+/// wrong blanks real code, which is the one failure that cannot be recovered
+/// from.
+const REGEX_KEYWORDS: &[&[u8]] = &[
+    b"await",
+    b"case",
+    b"delete",
+    b"do",
+    b"else",
+    b"in",
+    b"instanceof",
+    b"new",
+    b"of",
+    b"return",
+    b"throw",
+    b"typeof",
+    b"void",
+    b"yield",
+];
+
+/// Top-level declaration keywords, used to resynchronise out of a JSX block that
+/// was entered by mistake.
+///
+/// A misidentified JSX block — an unterminated `<div>`, a generic arrow function
+/// in a `.tsx` file — would otherwise blank everything after it, and blanking
+/// real structure is a far worse failure than a slightly short span. Column 0 is
+/// the strongest available evidence that markup has ended and a module's
+/// declarations have resumed.
+const JSX_RESYNC: &[&[u8]] = &[
+    b"class",
+    b"declare",
+    b"export",
+    b"function",
+    b"import",
+    b"interface",
+    b"namespace",
+];
+
+fn javascript_mask(text: &str, jsx: bool) -> Mask {
+    let src = text.as_bytes();
+    let n = src.len();
+    let mut out = src.to_vec();
+    let mut literals: Vec<Span> = Vec::new();
+    let mut stack: Vec<JsFrame> = vec![JsFrame::Code {
+        depth: 0,
+        ret: Ret::Root,
+    }];
+    let mut i = 0usize;
+
+    while i < n {
+        // Resynchronise out of a misidentified JSX block. See [`JSX_RESYNC`].
+        //
+        // Only JSX frames are resynchronised, never a template frame: a
+        // template literal's text is lexically unambiguous, so it needs no
+        // rescue, and its content routinely *is* source code being generated —
+        // a string holding `export function` at column 0 must not end the
+        // literal.
+        if jsx
+            && in_jsx(&stack)
+            && (i == 0 || src[i - 1] == b'\n')
+            && starts_column0_decl(src, i)
+        {
+            while matches!(stack.last(), Some(JsFrame::JsxChildren | JsFrame::JsxTag { .. })) {
+                stack.pop();
+            }
+            continue;
+        }
+
+        match *stack.last().unwrap() {
+            JsFrame::Code { depth, ret } => match src[i] {
+                b'/' if i + 1 < n && src[i + 1] == b'/' => {
+                    let start = i;
+                    while i < n && src[i] != b'\n' {
+                        i += 1;
+                    }
+                    blank(&mut out, start, i);
+                }
+                b'/' if i + 1 < n && src[i + 1] == b'*' => {
+                    let start = i;
+                    i += 2;
+                    while i < n && !(src[i] == b'*' && i + 1 < n && src[i + 1] == b'/') {
+                        i += 1;
+                    }
+                    i = (i + 2).min(n);
+                    blank(&mut out, start, i);
+                }
+                b'/' => match regex_end(src, i) {
+                    Some(end) if expression_can_start(&out, i) => {
+                        blank(&mut out, i, end);
+                        i = end;
+                    }
+                    // Unterminated, or an ambiguous position: division.
+                    _ => i += 1,
+                },
+                b'\'' | b'"' => {
+                    let start = i;
+                    i = string_end(src, i);
+                    blank(&mut out, start, i);
+                    if !in_template(&stack) {
+                        literals.push(Span::new(start, i));
+                    }
+                }
+                b'`' => {
+                    let open = i;
+                    blank(&mut out, i, i + 1);
+                    i += 1;
+                    stack.push(JsFrame::Template { open });
+                }
+                b'{' => {
+                    if let Some(JsFrame::Code { depth, .. }) = stack.last_mut() {
+                        *depth += 1;
+                    }
+                    i += 1;
+                }
+                b'}' => {
+                    if depth > 0 {
+                        if let Some(JsFrame::Code { depth, .. }) = stack.last_mut() {
+                            *depth -= 1;
+                        }
+                        i += 1;
+                    } else if ret == Ret::Root {
+                        // A stray `}` at top level: keep it, it is real text a
+                        // later line may be balanced against.
+                        i += 1;
+                    } else {
+                        blank(&mut out, i, i + 1);
+                        i += 1;
+                        stack.pop();
+                    }
+                }
+                b'<' if jsx => match jsx_enter(&out, src, i) {
+                    Some(JsxStart::Fragment) => {
+                        blank(&mut out, i, i + 2);
+                        i += 2;
+                        stack.push(JsFrame::JsxChildren);
+                    }
+                    Some(JsxStart::Tag) => {
+                        i += 1;
+                        stack.push(JsFrame::JsxTag {
+                            closing: false,
+                            self_closing: false,
+                            open: i - 1,
+                        });
+                    }
+                    None => i += 1,
+                },
+                _ => i += 1,
+            },
+
+            JsFrame::Template { open } => match src[i] {
+                b'\\' => {
+                    let end = (i + 2).min(n);
+                    blank(&mut out, i, end);
+                    i = end;
+                }
+                b'`' => {
+                    blank(&mut out, i, i + 1);
+                    i += 1;
+                    // Only the outermost template records a span, so recorded
+                    // literals never overlap each other.
+                    if stack
+                        .iter()
+                        .filter(|f| matches!(f, JsFrame::Template { .. }))
+                        .count()
+                        == 1
+                    {
+                        literals.push(Span::new(open, i));
+                    }
+                    stack.pop();
+                }
+                b'$' if i + 1 < n && src[i + 1] == b'{' => {
+                    blank(&mut out, i, i + 2);
+                    i += 2;
+                    stack.push(JsFrame::Code {
+                        depth: 0,
+                        ret: Ret::Template,
+                    });
+                }
+                _ => {
+                    let start = i;
+                    while i < n && !matches!(src[i], b'`' | b'\\' | b'$') {
+                        i += 1;
+                    }
+                    if i == start {
+                        i += 1;
+                    }
+                    blank(&mut out, start, i);
+                }
+            },
+
+            JsFrame::JsxChildren => match src[i] {
+                b'<' if i + 1 < n && src[i + 1] == b'/' => {
+                    i += 2;
+                    stack.push(JsFrame::JsxTag {
+                        closing: true,
+                        self_closing: false,
+                        open: i - 2,
+                    });
+                }
+                b'<' if i + 1 < n && src[i + 1] == b'>' => {
+                    blank(&mut out, i, i + 2);
+                    i += 2;
+                    stack.push(JsFrame::JsxChildren);
+                }
+                b'<' if i + 1 < n && is_tag_name_start(src[i + 1]) => {
+                    i += 1;
+                    stack.push(JsFrame::JsxTag {
+                        closing: false,
+                        self_closing: false,
+                        open: i - 1,
+                    });
+                }
+                b'{' => {
+                    i += 1;
+                    stack.push(JsFrame::Code {
+                        depth: 0,
+                        ret: Ret::Jsx,
+                    });
+                }
+                _ => {
+                    let start = i;
+                    // Stop at a line start that opens a top-level declaration:
+                    // that is the resynchronisation point the main loop tests
+                    // for, and this inner scan would otherwise run straight over
+                    // it and blank the entire rest of the module.
+                    while i < n
+                        && !matches!(src[i], b'<' | b'{')
+                        && !(i > start && src[i - 1] == b'\n' && starts_column0_decl(src, i))
+                    {
+                        i += 1;
+                    }
+                    if i == start {
+                        i += 1;
+                    }
+                    blank(&mut out, start, i);
+                }
+            },
+
+            JsFrame::JsxTag {
+                closing,
+                self_closing,
+                open,
+            } => match src[i] {
+                b'/' if i + 1 < n && src[i + 1] == b'>' => {
+                    if let Some(JsFrame::JsxTag { self_closing, .. }) = stack.last_mut() {
+                        *self_closing = true;
+                    }
+                    i += 1;
+                }
+                b'>' => {
+                    i += 1;
+                    if self_closing {
+                        stack.pop();
+                    } else if closing {
+                        stack.pop();
+                        // The children frame this tag closes.
+                        if matches!(stack.last(), Some(JsFrame::JsxChildren)) {
+                            stack.pop();
+                        }
+                    } else if let Some(top) = stack.last_mut() {
+                        *top = JsFrame::JsxChildren;
+                    }
+                }
+                b'"' | b'\'' => {
+                    let start = i;
+                    i = string_end(src, i);
+                    blank(&mut out, start, i);
+                    if !in_template(&stack) {
+                        literals.push(Span::new(start, i));
+                    }
+                }
+                b'{' => {
+                    i += 1;
+                    stack.push(JsFrame::Code {
+                        depth: 0,
+                        ret: Ret::Jsx,
+                    });
+                }
+                // Nothing in a JSX attribute list can contain these, so this is
+                // not a tag after all: restore every byte and rescan from just
+                // after the `<`.
+                b'(' | b')' | b'[' | b']' | b';' | b'}' => {
+                    unblank(&mut out, src, open, i);
+                    while let Some(f) = stack.last() {
+                        if matches!(f, JsFrame::JsxTag { open: o, .. } if *o == open) {
+                            break;
+                        }
+                        stack.pop();
+                    }
+                    stack.pop();
+                    i = open + 1;
+                }
+                _ => i += 1,
+            },
+        }
+    }
+
+    literals.sort();
+    Mask {
+        masked: String::from_utf8(out)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+        pragmas: Vec::new(),
+        literals,
+    }
+}
+
+enum JsxStart {
+    /// `<>…</>`
+    Fragment,
+    /// `<Name …>`
+    Tag,
+}
+
+fn in_jsx(stack: &[JsFrame]) -> bool {
+    stack
+        .iter()
+        .any(|f| matches!(f, JsFrame::JsxChildren | JsFrame::JsxTag { .. }))
+}
+
+fn in_template(stack: &[JsFrame]) -> bool {
+    stack
+        .iter()
+        .any(|f| matches!(f, JsFrame::Template { .. }))
+}
+
+/// Does a JSX element start at the `<` at `i`?
+///
+/// Two independent tests, and both must pass:
+///
+/// * **May an expression begin here?** `<` after an identifier is a comparison
+///   (`a<b`); in `useState<Foo>` it is a type argument. Only a position that
+///   expects a value can open an element.
+/// * **Does a tag follow?** A name, then one of `>`, `/`, whitespace, `.`
+///   (member expression) or `:` (namespaced name). In `a<b&&c` the byte after
+///   `b` is `&`, so it is not a tag; in `<div>` it is `>`.
+///
+/// The second test carries most of the weight: it rejects comparisons without
+/// looking further, and the tag frame restores itself when an attribute list
+/// turns out to be something else.
+fn jsx_enter(out: &[u8], src: &[u8], i: usize) -> Option<JsxStart> {
+    if !expression_can_start(out, i) {
+        return None;
+    }
+    let n = src.len();
+    let j = i + 1;
+    if j >= n {
+        return None;
+    }
+    if src[j] == b'>' {
+        return Some(JsxStart::Fragment);
+    }
+    if !is_tag_name_start(src[j]) {
+        return None;
+    }
+    let mut k = j;
+    while k < n && (is_ident_byte(src[k]) || src[k] == b'.' || src[k] == b':') {
+        k += 1;
+    }
+    match src.get(k) {
+        Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n') => {
+            Some(JsxStart::Tag)
+        }
+        _ => None,
+    }
+}
+
+/// May an expression begin at byte `i`?
+///
+/// Reads backwards over the *masked* text, which is why comments and literals
+/// need no special case: they are already spaces, so the scan sees through them
+/// to the token that actually precedes.
+fn expression_can_start(out: &[u8], i: usize) -> bool {
+    let mut j = i;
+    while j > 0 {
+        j -= 1;
+        let c = out[j];
+        if matches!(c, b' ' | b'\t' | b'\r' | b'\n') {
+            continue;
+        }
+        if is_ident_byte(c) {
+            let mut start = j;
+            while start > 0 && is_ident_byte(out[start - 1]) {
+                start -= 1;
+            }
+            return REGEX_KEYWORDS.contains(&&out[start..j + 1]);
+        }
+        // `a++ / b` and `a-- / b` are division; a lone `+`/`-` is a binary
+        // operator, so a regex may follow. Parity separates the two.
+        if c == b'+' || c == b'-' {
+            let mut start = j;
+            while start > 0 && out[start - 1] == c {
+                start -= 1;
+            }
+            return (j - start + 1) % 2 == 1;
+        }
+        return matches!(
+            c,
+            b'(' | b'['
+                | b'{'
+                | b','
+                | b';'
+                | b':'
+                | b'?'
+                | b'='
+                | b'!'
+                | b'&'
+                | b'|'
+                | b'*'
+                | b'%'
+                | b'^'
+                | b'~'
+                | b'<'
+                | b'>'
+        );
+    }
+    true
+}
+
+/// End of the string literal starting at `i` (on its opening quote).
+fn string_end(src: &[u8], i: usize) -> usize {
+    let quote = src[i];
+    let n = src.len();
+    let mut j = i + 1;
+    while j < n {
+        match src[j] {
+            b'\\' => j = (j + 2).min(n),
+            c if c == quote => return j + 1,
+            // Unterminated: stop at the newline so one stray quote cannot blank
+            // the rest of the file.
+            b'\n' => return j,
+            _ => j += 1,
+        }
+    }
+    n
+}
+
+/// End of the regular-expression literal starting at `i`, if it is one.
+///
+/// `None` when the line ends first, which the caller treats as "not a regex": an
+/// unterminated regex literal is nearly always a division sign.
+fn regex_end(src: &[u8], i: usize) -> Option<usize> {
+    let n = src.len();
+    let mut j = i + 1;
+    let mut in_class = false;
+    while j < n {
+        match src[j] {
+            b'\\' => j = (j + 2).min(n),
+            b'\n' => return None,
+            b'[' => {
+                in_class = true;
+                j += 1;
+            }
+            b']' => {
+                in_class = false;
+                j += 1;
+            }
+            b'/' if !in_class => {
+                j += 1;
+                while j < n && is_ident_byte(src[j]) {
+                    j += 1;
+                }
+                return Some(j);
+            }
+            _ => j += 1,
+        }
+    }
+    None
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80
+}
+
+fn is_tag_name_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_' || b == b'$' || b >= 0x80
+}
+
+fn starts_column0_decl(src: &[u8], at: usize) -> bool {
+    let rest = &src[at..];
+    JSX_RESYNC.iter().any(|kw| match rest.strip_prefix(*kw) {
+        Some(after) => {
+            // A keyword must be a whole word: `className` is not `class`, and
+            // reading it as one would resynchronise out of a live JSX block.
+            !matches!(after.first(), Some(c) if is_ident_byte(*c))
+        }
+        None => false,
+    })
+}
+
+fn unblank(out: &mut [u8], src: &[u8], start: usize, end: usize) {
+    let lo = start.min(out.len());
+    let hi = end.min(src.len());
+    if lo < hi {
+        out[lo..hi].copy_from_slice(&src[lo..hi]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ---- JavaScript / TypeScript ----
+
+    #[test]
+    fn js_masks_comments_and_strings() {
+        let src = "const a = 'interface Fake';\n// interface AlsoFake\nconst b = 1;\n";
+        let m = Mask::javascript(src, false);
+        assert!(!m.masked().contains("Fake"), "{}", m.masked());
+        assert!(m.masked().contains("const b"));
+        assert_eq!(m.masked().len(), src.len(), "masking must preserve length");
+        assert_eq!(m.literals().len(), 1);
+    }
+
+    #[test]
+    fn js_template_text_is_data_but_substitutions_are_code() {
+        // The whole point of the `${}` rule: the words around it are data, the
+        // expression inside it is real code and must survive masking.
+        let src = "const s = `interface NotThis ${class RealCode}`;\n";
+        let m = Mask::javascript(src, false);
+        assert!(!m.masked().contains("NotThis"), "{}", m.masked());
+        assert!(m.masked().contains("class RealCode"), "{}", m.masked());
+    }
+
+    #[test]
+    fn js_nested_template_substitutions_are_tracked() {
+        // Three levels deep: legal JavaScript, common inside template-driven
+        // code generation, and impossible for a single scan position to track.
+        let src = "const s = `one${ `two${ `three` }` }four`;\nconst after = 1;\n";
+        let m = Mask::javascript(src, false);
+        for text in ["one", "two", "three", "four"] {
+            assert!(!m.masked().contains(text), "{text} leaked: {}", m.masked());
+        }
+        assert!(m.masked().contains("const after"), "{}", m.masked());
+    }
+
+    #[test]
+    fn js_regex_is_masked_after_an_operator_but_division_is_not() {
+        // `= /re/` is a regex; `a / b` is division. Distinguishing them is what
+        // keeps a regex body from being read as code.
+        let src = "const re = /class Fake/gi;\nconst d = a / b;\n";
+        let m = Mask::javascript(src, false);
+        assert!(!m.masked().contains("Fake"), "{}", m.masked());
+        assert!(m.masked().contains("a / b"), "{}", m.masked());
+    }
+
+    #[test]
+    fn js_regex_after_return_and_paren() {
+        let src = "function f() { return /x/.test(s); }\nconst y = (/z/);\n";
+        let m = Mask::javascript(src, false);
+        assert!(!m.masked().contains("x/"), "{}", m.masked());
+        assert!(!m.masked().contains("z/"), "{}", m.masked());
+    }
+
+    #[test]
+    fn js_unterminated_string_stops_at_the_newline() {
+        let src = "const a = \"open\nconst b = 1;\n";
+        let m = Mask::javascript(src, false);
+        assert!(m.masked().contains("const b"), "{}", m.masked());
+    }
+
+    #[test]
+    fn jsx_text_is_prose_not_code() {
+        // The hard case from the issue. The apostrophe in the children must not
+        // open a string, and the words must not be read as code.
+        let src = "<p>Don't panic // not a comment</p>;\nconst after = 1;\n";
+        let m = Mask::javascript(src, true);
+        assert!(!m.masked().contains("panic"), "{}", m.masked());
+        assert!(m.masked().contains("const after"), "{}", m.masked());
+    }
+
+    #[test]
+    fn jsx_expression_children_are_code() {
+        let src = "<div>{items.map(i => <span>{i}</span>)}</div>;\nconst after = 1;\n";
+        let m = Mask::javascript(src, true);
+        assert!(m.masked().contains("items.map"), "{}", m.masked());
+        assert!(m.masked().contains("const after"), "{}", m.masked());
+    }
+
+    #[test]
+    fn comparisons_are_not_jsx() {
+        // `a<b` must not open an element; otherwise everything after it is
+        // blanked as children text.
+        let src = "const ok = a<b && c>d;\nconst after = 1;\n";
+        let m = Mask::javascript(src, true);
+        assert!(m.masked().contains("a<b"), "{}", m.masked());
+        assert!(m.masked().contains("const after"), "{}", m.masked());
+    }
+
+    #[test]
+    fn generic_call_is_not_jsx() {
+        // `useState<Foo>(x)` in a `.tsx` file: the `<` is a type argument, not
+        // an element. `(` cannot appear in an attribute list, so the tag frame
+        // restores itself.
+        let src = "const [v, setV] = useState<Foo>(initial);\nconst after = 1;\n";
+        let m = Mask::javascript(src, true);
+        assert!(m.masked().contains("useState"), "{}", m.masked());
+        assert!(m.masked().contains("const after"), "{}", m.masked());
+    }
+
+    #[test]
+    fn jsx_resyncs_on_a_column0_declaration() {
+        // An unterminated element must not blank the rest of the module.
+        let src = "const App = () => (\n  <div>\n    <p>hi\n\nexport function after() {}\n";
+        let m = Mask::javascript(src, true);
+        assert!(m.masked().contains("export function after"), "{}", m.masked());
+    }
+
+    #[test]
+    fn jsx_attribute_strings_are_literals() {
+        let src = "const a = <Foo bar=\"baz\" />;\n";
+        let m = Mask::javascript(src, true);
+        assert!(!m.masked().contains("baz"), "{}", m.masked());
+        assert_eq!(m.literals().len(), 1);
+    }
 
     #[test]
     fn masks_strings_and_comments() {

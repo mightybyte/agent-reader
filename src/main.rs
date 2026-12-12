@@ -102,34 +102,7 @@ fn parse_kinds(names: &[String]) -> Result<Vec<ItemKind>> {
 }
 
 fn kind_from_str(s: &str) -> Option<ItemKind> {
-    const ALL: &[ItemKind] = &[
-        ItemKind::Module,
-        ItemKind::Pragma,
-        ItemKind::Import,
-        ItemKind::Data,
-        ItemKind::Newtype,
-        ItemKind::TypeAlias,
-        ItemKind::TypeFamily,
-        ItemKind::TypeInstance,
-        ItemKind::TypeClass,
-        ItemKind::Instance,
-        ItemKind::Function,
-        ItemKind::Signature,
-        ItemKind::PatternSynonym,
-        ItemKind::ForeignImport,
-        ItemKind::Fixity,
-        ItemKind::Default,
-        ItemKind::Deriving,
-        ItemKind::OtherDecl,
-        ItemKind::Heading,
-        ItemKind::Section,
-        ItemKind::Error,
-        ItemKind::Warning,
-        ItemKind::Failure,
-        ItemKind::Note,
-        ItemKind::Unknown,
-    ];
-    ALL.iter().copied().find(|k| k.as_str() == s)
+    ItemKind::ALL.iter().copied().find(|k| k.as_str() == s)
 }
 
 fn main() -> ExitCode {
@@ -151,34 +124,8 @@ fn run() -> Result<ExitCode> {
             println!("  {}", s.name());
         }
         println!("\nkinds:");
-        for k in [
-            "module",
-            "pragma",
-            "import",
-            "data",
-            "newtype",
-            "type",
-            "type-family",
-            "type-instance",
-            "class",
-            "instance",
-            "function",
-            "signature",
-            "pattern",
-            "foreign",
-            "fixity",
-            "default",
-            "deriving",
-            "decl",
-            "heading",
-            "section",
-            "error",
-            "warning",
-            "failure",
-            "note",
-            "unknown",
-        ] {
-            println!("  {k}");
+        for k in agent_reader::item::ItemKind::ALL {
+            println!("  {}", k.as_str());
         }
         return Ok(ExitCode::SUCCESS);
     }

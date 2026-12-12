@@ -3,7 +3,7 @@ name = "agent-reader"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.75"
-description = "Agent Reader: see what is in a file before it costs you the whole file. Structured items with line and byte offsets for Haskell, CI logs and Markdown."
+description = "Agent Reader: see what is in a file before it costs you the whole file. Structured items with line and byte offsets for Haskell, TypeScript/JavaScript, CI logs and Markdown."
 license = "MIT"
 
 [[bin]]
