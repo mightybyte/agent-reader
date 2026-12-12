@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::item::ItemKind;
-use crate::lang::{ci, gha, haskell, javascript, markdown, text};
+use crate::lang::{ci, gha, haskell, javascript, markdown, shell, text};
 use crate::source::Source;
 use crate::Summary;
 
@@ -122,6 +122,7 @@ pub fn all() -> Vec<Box<dyn Summarize>> {
         Box::new(ci::CiLog),
         Box::new(javascript::JavaScript),
         Box::new(markdown::Markdown),
+        Box::new(shell::Shell),
         Box::new(text::Text),
     ]
 }
@@ -171,6 +172,10 @@ fn detect_by_exact_path(path: &Path) -> Option<Box<dyn Summarize>> {
             Some(Box::new(javascript::JavaScript))
         }
         "gha" => Some(Box::new(gha::GithubActions)),
+        // Shell scripts. `.sh`/`.bash`/`.zsh` are unambiguous; an extensionless
+        // script is decided by its shebang, which is what `detect_by_content`
+        // reads (see `shell::looks_like_shell`).
+        "sh" | "bash" | "zsh" | "ksh" | "ash" | "bats" => Some(Box::new(shell::Shell)),
         _ => None,
     }
 }
@@ -194,6 +199,7 @@ pub fn detect_by_path(path: &Path) -> Option<Box<dyn Summarize>> {
         // `detect_by_content`), and `detect_by_path` is only the walk filter.
         "log" | "out" | "txt" => Some(Box::new(ci::CiLog)),
         "gha" => Some(Box::new(gha::GithubActions)),
+        "sh" | "bash" | "zsh" | "ksh" | "ash" | "bats" => Some(Box::new(shell::Shell)),
         _ => None,
     }
 }
@@ -285,6 +291,14 @@ pub fn detect_by_content(source: &Source) -> Option<Box<dyn Summarize>> {
         .count();
     if timestamped >= 3 {
         return Some(Box::new(ci::CiLog));
+    }
+
+    // A shell shebang, which is how an extensionless script (`bin/deploy`, a
+    // `run` in `scripts/`) is recognised. Checked before Markdown because the
+    // Markdown heuristic already rejects `#!`, and before the log heuristics
+    // because a script that emits `##[group]` in its output is still a script.
+    if shell::looks_like_shell(head) {
+        return Some(Box::new(shell::Shell));
     }
 
     if looks_like_markdown(head) {

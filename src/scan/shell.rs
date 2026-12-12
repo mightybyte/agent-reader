@@ -238,7 +238,6 @@ impl<'a> Masker<'a> {
     }
 
     fn close_paren(&mut self) {
-        let i = self.cursor;
         let (close, parens) = match *self.stack.last().expect("checked") {
             Frame::Code { close, parens } => (close, parens),
             _ => unreachable!("close_paren is only called from a Code frame"),
