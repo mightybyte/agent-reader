@@ -23,12 +23,12 @@ Not one Rust file. `agr` walked a Rust repository and summarized its Markdown �
 extensions `detect_by_path` recognizes, so a whole language disappears without
 a diagnostic.
 
-Measured against 4,814 real `FILE_READ` calls across 283 harness sessions:
+Measured against 4,819 real `FILE_READ` calls across 283 harness sessions:
 
 | extension | reads | share | `agr` today |
 | --- | ---: | ---: | --- |
 | `.hs` | 1,426 | 29.6% | ✅ haskell |
-| `.md` | 1,317 | 27.4% | ✅ markdown |
+| `.md` | 1,322 | 27.4% | ✅ markdown |
 | `.tsx` | 747 | 15.5% | ❌ **unrecognized** |
 | `.ts` | 680 | 14.1% | ❌ **unrecognized** |
 | `.py` | 80 | 1.7% | ❌ unrecognized |
@@ -40,26 +40,36 @@ Measured against 4,814 real `FILE_READ` calls across 283 harness sessions:
 | `.nix` | 42 | 0.9% | ❌ unrecognized |
 | `.css` | 38 | 0.8% | ❌ unrecognized |
 | `.yml` | 24 | 0.5% | ❌ unrecognized |
+| no extension | 51 | 1.1% | ❌ unrecognized |
 | other | 175 | 3.6% | mostly ❌ |
 
-**43% of reads land on a file `agr` cannot read at all** (100% − 29.6% Haskell
-− 27.4% Markdown, and `.txt` is counted as readable here, generously). The
-TypeScript family alone is 29.8% — larger than Haskell, second only to Markdown,
-and 17× the next new language.
+**42% of reads land on a file `agr` cannot read at all** (100% − 29.6% Haskell
+− 27.4% Markdown − 1.1% `.txt`, and `.txt` is counted as readable generously,
+since prose yields zero items). The TypeScript family alone is 29.7% — larger
+than Haskell, second only to Markdown, and 17× the next new language.
 
 The tool's own pitch is "see what is in a file before it costs you the whole
-file". A tool that declines to look at 43% of what it is pointed at is not
+file". A tool that declines to look at 42% of what it is pointed at is not
 delivering on that sentence.
+
+Note also the **1.1% of reads with no extension at all** — `Dockerfile`,
+`Makefile`, `LICENSE`, `Cargo.lock`, plus the directory paths that leak into
+`FILE_READ` calls. Today these are unrecognized by definition. The fallback is
+the only thing that can ever cover them, which is a second, independent argument
+for Phase 1.
 
 ## 2. Strategy
 
 Three moves, in this order, and the order is load-bearing:
 
-1. **A generic text fallback that never says "unrecognized".** Any text file,
-   any language, gets a navigable summary. This is not a degraded mode — it is
-   the floor the tool stands on.
+1. **A generic text fallback that never says "unrecognized".** Any *text* file,
+   any language, gets a navigable summary. Binary files are detected and skipped
+   (never interpreted); everything else is read. The fallback is not a degraded
+   mode — it is the floor the tool stands on, and it is the only thing that can
+   ever cover extensionless files like `Dockerfile` and `Makefile`.
 2. **Custom summarizers, added one at a time, each justified by beating the
-   fallback on a measured axis.** Not "because the language is popular".
+   fallback on a measured axis.** Not "because the language is popular". Seven of
+   them: TS/JS, Python, Diff, Shell, JSON, Rust, Nix (§5).
 3. **The fallback gets better as a side effect of step 2.** Each new
    summarizer is a labelled corpus. The fallback is tuned against it. Over time
    the gap between generic and custom narrows, which is what makes the next
@@ -69,13 +79,15 @@ Step 3 is the part that compounds, and it only works if the comparison is
 mechanised. §4 defines it.
 
 The strategic claim worth stating plainly: **a fallback is not a lesser
-feature, and the measurements below show why.** On Python, blank-line
-segmentation already reproduces the ideal declaration grouping
-*exactly* (1.00 sections per declaration, 100% boundary recall). Custom Python
-support buys labels and item kinds — `kind=function`, label `_discover_venv` —
-not grouping. That reframes what custom support is for in every language, and
-it means a fallback that is merely correct at grouping is already most of the
-value.
+feature, and the measurements below show why.** Blank-line segmentation with an
+indent base already starts a section at **87.5% of 23,713 top-level Python
+`def`/`class` statements** with no Python-specific code at all (the cleanest,
+detector-free measurement in this document). Custom Python support therefore
+buys labels and item kinds — `kind=function`, label `_discover_venv` — far more
+than it buys grouping. That reframes what custom support is for in every
+language: it means a fallback that is merely correct at grouping is already most
+of the value, and the per-language work is mostly about naming things
+correctly.
 
 ## 3. Phases
 
@@ -94,8 +106,25 @@ byte index 8192 is not a char boundary; it is inside '' (bytes 8191..8194)
 `let head: &str = &text[..text.len().min(8192)];` slices a `&str` by byte at a
 fixed index. Any file whose 8,192nd byte falls inside a multi-byte sequence
 takes the process down. `agr --all-files ~/code/forma` dies on a `.3mf`. Fix:
-slice on a char boundary, or better, sniff on `&[u8]` — which is what the
-sniffing should have used all along, since it is asking a byte-level question.
+sniff on `&[u8]`, which is what the sniffing should have used all along — it is
+asking a byte-level question, and going through `&str` is what forced the
+slice in the first place.
+
+**Scope decision: detect and skip, never interpret.** Summarizing binary
+formats (`.png`, `.glb`, `.3mf`, ELF, SQLite) is explicitly out of scope. What
+is in scope is not dying and not lying:
+
+- A binary file named **explicitly** (`agr image.png`) is reported as
+  `skipped: binary` on stderr with exit code 1 — it was asked for and could not
+  be read, which is not the same as "read successfully and found nothing".
+- A binary file found by **walking** a directory is skipped silently (counted in
+  `--output json` as a skipped entry with a reason), because `agr dir/` must not
+  turn into a wall of diagnostics about `.DS_Store`.
+- `--type text` on a binary file stays an error, not a lossy guess: the format
+  is explicitly forced and cannot be honoured.
+
+This makes Phase 0.1's fix the same rule as 0.3's walk filter — one
+text-plausibility predicate, two call sites.
 
 **0.2 — Zero items is not an error.**
 
@@ -115,12 +144,11 @@ for success.
 
 **0.3 — The walker hides whole languages.** `walk.rs:117` filters on
 `detect_by_path`, so unrecognized extensions are skipped. Phase 1 makes this
-moot by giving everything a format, but the *binary* question moves rather than
-disappears: once every extension has a fallback, `agr dir/` would walk `.png`
-and `.glb`. Fix in Phase 1 with an explicit text-plausibility check for walking
-(no NUL in the first 8 KB, mostly-valid UTF-8), documented as a walk filter and
-not as a correctness claim — an explicitly-named binary file still gets
-attempted.
+moot by giving every *text* file a format, but the *binary* question moves
+rather than disappears: once every extension has a fallback, `agr dir/` would
+walk `.png` and `.glb`. The predicate in 0.1 fixes it: walk a file iff it is
+plausibly text (no NUL in the first 8 KB, mostly-valid UTF-8). Same function,
+second call site.
 
 Validated on the real corpus before proposing it: of 44,045 files, the check
 classifies 96.0% as text, 3.5% as binary and 0.5% as empty; the only false
@@ -177,11 +205,17 @@ label, and a `kind`. Never nothing (except an empty file).
    the structure is not the language's job:
    - `.diff`/`.patch`: `diff --git`, `--- `, `+++ `, `@@` → file/hunk items.
    - `.json`/`.jsonl`: top-level key scan on the indent floor (a 2,000-line JSON
-     file currently yields **one** section — see §5).
+     file currently yields **one** section — see Phase 6).
    - `.yml`/`.yaml`: top-level keys on the indent floor (median 5–7 per file).
    - `.csv`/`.tsv`: header + row count, sampled rows.
-   These belong to the fallback, not to a new format: they are "no language
-   semantics, just a container with lines".
+   These belong to the fallback because they are not language semantics — they
+   are "a container with lines". **The consequence, stated plainly: Phase 1
+   already delivers a usable summary for every one of the seven languages.** A
+   `.diff` gets file and hunk items in Phase 1; Phases 4, 6 and 8 then *improve*
+   it (better kinds, better labels, hunk line counts, sampled array elements)
+   rather than adding the capability. That is the right shape for the plan: the
+   fallback closes 100% of files early, and each language phase upgrades quality
+   instead of unblocking a format.
 
 **What it must not do.** Emit one item per line. A summary is a navigation aid;
 a 2,000-item list is a worse file. Budget: **≤ 1 item per 8 lines** by default,
@@ -268,42 +302,102 @@ of the item's span — this is what a naive scanner gets wrong), module-level
 `CONSTANT =`, `import`, `if __name__ == "__main__"`, nested methods.
 Signatures fold into definitions exactly as the Haskell summarizer does.
 
-### Phase 4 — JSON / JSONL
+### Phase 4 — Diff / patch
 
-**1.1% of reads, 2,059 files.** The 1,782 MB on disk is a red herring: 1,754 MB
-of it is a single 1.6 GB capture file
-(`pureclaw/capture-big-text-tabs-ticket.jsonl`), not a corpus property. Drop
-that one file and JSON is 28 MB. So JSON is ranked here on *frequency* (1.1%)
-and on how badly the fallback fails, not on bytes.
-
-Current fallback: one section for a whole 2,000-line file (measured median: 2
-top-level keys in 22 non-blank lines), because JSON has no blank-line structure
-to find and pretty-printed data has no trustworthy indent floor.
-
-Items: top-level keys (JSON) or per-record fields (JSONL), array element
-groups, and a `metadata.shape` describing the document (`object`, `array`,
-`jsonl-unbounded`). For an array of 10,000 elements, one item per element is
-useless — sample: first, last, and a count.
-
-Ranked above Rust because the fallback fails catastrophically (one item for the
-whole file) rather than merely suboptimally, and a JSON file is precisely the
-case where dumping the file is most expensive and a key outline most useful.
-
-### Phase 5 — Diff / patch
-
-**1.6% of reads (75 of 4,814)** — and note the on-disk count (153 files) is a
+**1.6% of reads (75 of 4,819)** — and the on-disk count (153 files) is a
 **worthless** proxy here, because diffs are generated per-review and never
 stored. This is the clearest illustration of why read counts beat file counts:
 75 reads at the measured 8.5 KB median is 634 KB of diff read in 300 sessions,
 and none of it shows up as repo content.
 
-Fallback is near-useless: measured **46.9 lines per section** across 154 real
-diff/patch files, and the sections it does find are blank-line accidents, not
-files and hunks. Custom support is ~150 lines of code because the format is already structured:
-`diff --git` → file item; `@@` → hunk item with the function context as label;
-`+`/`-` counts per hunk as extras. High value, low cost.
+Phase 1 already gives this format file and hunk items from `diff --git` / `@@`,
+so Phase 4 is an upgrade, not an unlock. What the custom summarizer adds:
+`kind=file` with the path as label (not the `diff --git a/… b/…` line), hunk
+labels taken from the **function context** after `@@ … @@` rather than the
+`@@` line itself, `+`/`-` line counts per hunk as `extras`, and rename/binary/
+mode-change headers as their own items. On a 1,558-line review that is the
+difference between "46.9 lines per unnamed section" and "9 files, 41 hunks, 3
+of them touching tests".
 
-### Phase 6 — Rust
+Cheapest item on the list: the format is already structured, so this is pattern
+matching, not scanning — roughly 150 lines.
+
+### Phase 5 — Shell
+
+**1.0% of reads, 852 files / 6 MB, median 160 lines.** Do not let the low read
+share decide this: shell is the **worst fallback in the corpus**, and it is
+worst in the direction that actively misleads. Measured across 837 real
+scripts: median **17 sections for 3 top-level functions**, i.e. ~6×
+over-segmented, because every blank line between statements is a boundary to a
+rule that knows nothing about `if`/`case`/`while` nesting.
+
+A summary that shatters a 160-line script into 17 unnamed fragments is worse
+than no summary: it costs more tokens than the file and tells you less. That is
+the argument for doing shell before Go (776 files, fallback already good) or
+C/C++ (1,394 files, fallback fine).
+
+Items: top-level `NAME() {` and `function NAME {`, `case` arms, top-level
+command runs grouped between blank lines, `source`/`.` includes grouped like
+imports (`--no-noise` drops), and comment banners (`# --- Platform detection ---`)
+as section labels.
+
+Masking is the real work, and it is not shared with any other format:
+
+- **Heredocs (`<<EOF`, `<<-'EOF'`, `<< "EOF"`).** Present in **43% of scripts**,
+  and in **574 of 853** the body contains a line that a naive scanner reads as
+  structure — a line-start `#`, a brace, or something shaped like a declaration.
+  Everything between the opener and the terminator is *data*: a `def foo():` or
+  a `# comment` inside a heredoc must not become an item. Until the terminator
+  is matched with its exact quoting/dash semantics (`<<-` allows leading tabs,
+  `<<'EOF'` suppresses expansion but not termination), all parsing after it is
+  wrong. This is the single highest-yield correctness rule in the shell
+  summarizer.
+- **Inline `#`.** A `#` is a comment only at a word start; `"$#args"`,
+  `${x#prefix}`, `foo#bar` and `#!/usr/bin/env bash` are not. The Haskell masker's
+  `--` handling has the same shape of trap (`-->` is an operator), so the
+  approach carries over; the rule does not.
+- **Quoting.** `'…'` is literal (no escapes, no expansions), `"…"` allows
+  `$(…)` and backticks, and `$'…'` allows escapes. Command substitution nests
+  and can contain braces, so a purely bracket-counting masker under- or
+  over-shoots.
+- **`case` arms** use `)` as a terminator, which naive brace/paren balancing
+  reads as an unbalanced close.
+
+Acceptance: on a script with a heredoc containing braces and `#`, `-k function`
+must return exactly the real functions and nothing invented from the heredoc
+body.
+
+### Phase 6 — JSON / JSONL
+
+**1.1% of reads, 2,067 files.** The 1,782 MB on disk is a red herring: 1,754 MB
+of it is a single 1.6 GB capture file
+(`pureclaw/capture-big-text-tabs-ticket.jsonl`), not a corpus property. Drop
+that one file and JSON is 28 MB. So JSON is ranked here on *frequency* (1.1%)
+and on how badly the fallback fails, not on bytes.
+
+Phase 1's indent-floor key scan is a real improvement (a 2,000-line file goes
+from **one** section to one per top-level key), which is why this is a Phase 6
+upgrade rather than urgent. What the custom summarizer adds over that heuristic:
+
+- **Correct key extraction on nested and array data**, where the indent floor
+  lands inside an array element and the "key" is a bare `{`.
+- **`metadata.shape`**: `object`, `array`, `jsonl`, `jsonl-unbounded`. This
+  matters because the right summary depends on the answer — an object wants keys,
+  an array of 10,000 elements wants sampling.
+- **Sampling**: first, last and a count for large arrays, rather than 10,000
+  items or one useless blob.
+- **JSONL per-record fields**: a `.jsonl` is N independent documents; the
+  indent-floor rule sees line 1 and stops. `metadata.records` plus the union of
+  keys across the first 100 records is the useful answer.
+- **`metadata.valid_json`**: a `.json` that does not parse is a *file with a
+  syntax error*, and knowing that is worth more than the outline. Never an error
+  — the item list is still reported.
+
+Ranked above Rust because the fallback fails hard (one item for the whole file)
+rather than merely suboptimally, and a JSON file is precisely the case where
+dumping the file is most expensive and a key outline most useful.
+
+### Phase 7 — Rust
 
 **1.1% of reads, 781 files / 13 MB.** Mighty's own stack, and the language
 where the fallback's under-segmentation is worst of any language measured
@@ -316,17 +410,70 @@ into the following item, doc comments folded in. Masking: `//`, `/* */` (nested
 — Rust allows it), raw strings `r#"…"#`, char literals, lifetimes vs char
 literals (the `'a` ambiguity, same trap as Haskell primes).
 
-### Phase 7+ — the rest, in this order
+### Phase 8 — Nix
+
+**0.9% of reads, 282 files / 3 MB, median 96 lines.** Small volume, but the
+sharpest structural mismatch in the corpus: Nix has no column-0 declarations at
+all. Measured across 279 files, the median file has **6 attributes at its
+shallowest indent and 1 `let` block**, and **0 files have a usable column-0
+attribute**. Blank-line segmentation plus an indent base therefore cannot see
+Nix's structure even in principle — it segments on incidental blank lines inside
+attribute values.
+
+The shapes to summarize (from real `flake.nix` / NixOS modules in this corpus):
+
+```
+{                                    # file-level argument set
+  description = "…";                 # attribute at the attrset's indent
+  inputs.nixpkgs.url = "github:…";   # dotted attribute path
+  outputs = { self, … }:             # attribute whose value is a function
+    let … in { … };                  # let-bound locals, then an attrset
+}
+```
+
+Items: attributes at the **shallowest attribute indent** (not column 0), dotted
+paths (`inputs.nixpkgs.url`) flattened into the label, `let` bindings as children
+of the attribute that owns them, `{ … }:` argument sets as a signature folded
+into the following item (the same fold rule the Haskell summarizer uses for type
+signatures), `inherit` lines grouped, and `import ./x.nix` as an include.
+
+Masking: `#` line and block comments (`/* */`), `''…''` multi-line strings,
+and attribute names quoted with `"`.
+
+The genuinely Nix-specific trap is `''…''`: inside it, `''${` is an **escaped**
+`${` and `'''` is an escaped `'`, so a scanner that treats `''` as a plain
+delimiter will end the string early on the first escaped quote and then read
+shell script text as Nix code. This is not hypothetical — it is in this corpus.
+97 of 294 `.nix` files use `''` strings, and `seal-harness/flake.nix` has a
+`''…''` `installPhase` containing `#`-commented shell:
+
+```
+installPhase = ''
+  runHook preInstall
+  # Sentinel read by Seal.Gateway.Embedded.distManifest: identifies
+  # which UI build is baked into a binary. …
+  ( cd $out && find . -type f … | xargs -0 sha256sum > .seal-manifest )
+'';
+```
+
+Every `#` there is string content, not a comment. Get `''` handling wrong and the
+`installPhase` item dissolves into garbage — in the flake this org actually
+builds with.
+
+Acceptance: on `flake.nix`, the items are the top-level attributes
+(`description`, `inputs.*`, `outputs`, `packages`, `devShells`), not blank-line
+fragments of their bodies; and `-k attr outputs` extracts the full `outputs`
+value including its nested `let`.
+
+### Phase 9+ — the rest, in this order
 
 | lang | reads | files | why here |
 | --- | ---: | ---: | --- |
-| Shell | 1.0% | 852 | over-segments ~6× (17 sections, 3 functions in the median script); the fallback is actively misleading here |
 | Go | 0.1% | 776 | fallback already starts sections at 75.9% of column-0 block openers and Go has no nesting to collapse — low urgency |
-| Nix | 0.9% | 282 | fallback over-segments 2× on a small corpus (95 files); likely one fallback rule, not a summarizer |
 | YAML | 0.5% | 649 | cheap: top-level-key scan, likely belongs in the fallback |
+| C / C++ | 0.2% | 1,394 | big on disk, tiny in reads (2 GB of vendored C++ in `~/code`) |
 | SQL | 0.3% | 308 | `CREATE`/`ALTER`/`SELECT` verb heads |
 | TOML | 0.3% | 141 | section headers `[a.b]` — trivial, likely belongs in the fallback |
-| C / C++ | 0.2% | 1,394 | big on disk, tiny in reads (2 GB of vendored C++ in `~/code`) |
 | Java | 0.05% | 443 | one real corpus (signal-cli) |
 | Swift / CSS / HTML | <0.6% | ~1,200 | later |
 
@@ -384,32 +531,44 @@ the fallback over time" safe.
 machine that has the same repos checked out, and skip silently when a path is
 missing.
 
-## 5. Top 5 languages — the answer
+## 5. The languages, ranked
+
+Seven new summarizers, on top of the two that exist (`haskell`, `markdown`).
 
 | # | language | reads | files | fallback today | why this rank |
 | --- | --- | ---: | ---: | --- | --- |
-| 1 | **TypeScript / JavaScript** | 29.8% | 13,948 | 68.4% section-start | Uncontested. Larger than Haskell. 17× the next candidate; 5.2 MB actually read vs 0.7 MB for Python. |
+| 1 | **TypeScript / JavaScript** | 29.7% | 13,948 | 68.4% section-start | Uncontested. Larger than Haskell. 17× the next candidate; 5.2 MB actually read vs 0.7 MB for Python. |
 | 2 | **Python** | 1.7% | 2,758 | 87.5% section-start | Fallback grouping is already strong, so this is the harness's validation case: it isolates "labels and kinds" from "grouping". 2,758 files makes it cheap to justify. |
-| 3 | **Diff / patch** | 1.6% | 153* | ~50 lines/section | Fallback is useless, implementation is ~150 lines, and *every* code review reads one. *On-disk count is meaningless — they are generated. |
-| 4 | **JSON / JSONL** | 1.1% | 2,067 | 1 section/file | Fallback fails hard (one item for the whole file), not softly — and there is no partial credit to lose. |
-| 5 | **Rust** | 1.1% | 781 | 32.5% section-start | Mighty's stack; the worst under-segmentation measured (only a third of block openers start a section), and the most visible failure to the person using it. |
+| 3 | **Diff / patch** | 1.6% | 153* | 46.9 lines/section | Fallback is useless, implementation is ~150 lines, and *every* code review reads one. *On-disk count is meaningless — they are generated. |
+| 4 | **Shell** | 1.0% | 852 | ~6× over-segmented | The worst fallback in the corpus. 17 sections for 3 functions in the median script — more tokens than the file, less information. |
+| 5 | **JSON / JSONL** | 1.1% | 2,067 | 1 section/file | Fallback fails hard (one item for the whole file), not softly — no partial credit to lose. |
+| 6 | **Rust** | 1.1% | 781 | 32.5% section-start | Mighty's stack; the worst *under*-segmentation measured (only a third of block openers start a section), and the most visible failure to the person using it. |
+| 7 | **Nix** | 0.9% | 282 | 0 attributes found | No column-0 declarations at all, so blank-line segmentation cannot see Nix's structure even in principle. Sharpest structural mismatch; smallest volume. |
 
-Tied 4/5 on read count (54 each) — order between them is a scheduling detail,
-do both. **Together with the two existing formats these close 93.3% of all file
-reads** (Haskell 29.6 + Markdown 27.4 + TS 29.8 + Python 1.7 + Diff 1.6 + JSON
-1.1 + Rust 1.1 + `.txt` 1.1). The fallback covers the remaining 6.7% by
-construction, so the closure is really 100% — the fallback is what makes the
-list finite.
+**Together with the two existing formats these close 95.2% of all file reads**
+(Haskell 29.6 + Markdown 27.4 + TS 29.7 + Python 1.7 + Diff 1.6 + JSON 1.1 +
+Rust 1.1 + Shell 1.0 + Nix 0.9 + `.txt` 1.1 = 95.2). The fallback covers the
+remaining 4.8% by construction, so closure is really 100% — the fallback is what makes the
+list finite. Anything not on this list gets a fallback summary, not an error.
 
-Deferred, with reason: **Shell** is 6th and would be 5th on "how bad is the
-fallback" (~6× over-segmented) — if a week is spare, do Shell before Rust: it is easier and
-the fallback is more misleading. **Go**, **Java**, **C/C++** have large on-disk
-presence and small read presence; their fallback behaviour is already decent.
-**Nix** over-segments 2× on 95 files at 0.9% of reads — probably one fallback rule, not a summarizer.
+Ordering principle, stated so it can be argued with: **read frequency first,
+then how badly the fallback fails, then implementation cost.** That is why Shell
+(1.0%, worst fallback) sits above JSON (1.1%) and Rust (1.1%), and why Diff
+(1.6%, trivially cheap) sits above both. The one ranking I would not defend on
+frequency alone is Nix at 7th: it is last on volume, but it is the only language
+where the fallback's *model* is wrong rather than its tuning, which is exactly
+the case custom support exists for.
+
+Deferred, with reason: **Go** (776 files) has no nesting to collapse and already
+starts sections at 75.9% of column-0 block openers — the lowest-value summarizer
+on the list. **YAML** and **TOML** are cheap enough to belong in the fallback
+rather than as formats. **C/C++**, **Java**, **Swift**, **CSS**, **HTML** have
+large on-disk presence and small read presence, with fallbacks in the 68–80%
+band. **SQL** is 0.3% with a trivial verb-head rule.
 
 ## 6. Sequencing rationale
 
-Phase 0 → 1 → 2 → 3 → harness → 4 → 5 → 6.
+Phase 0 → 1 → 2 → 3 → harness → 4 → 5 → 6 → 7 → 8.
 
 - **Phase 0 first** because a panic on `--all-files` will fire exactly when the
   fallback starts walking every file, and debugging that through a new
@@ -420,10 +579,19 @@ Phase 0 → 1 → 2 → 3 → harness → 4 → 5 → 6.
 - **Harness before Phase 4** because by then there are three custom summarizers
   (Haskell, TS, Python) — enough reference data to tune against, and the
   fallback-tuning question (§3) should be settled with evidence before it is
-  copied into four more summarizers.
+  copied into five more summarizers.
 - **TypeScript second** because its absence is the largest single hole, not
-  because it is easy. It is the hardest of the five (JSX masking, template
+  because it is easy. It is the hardest of the seven (JSX masking, template
   literals, declaration merging). Do not let it block Python if a week opens up.
+- **Diff third** because it is the cheapest item on the list by an order of
+  magnitude: the format is already structured, so it is pattern matching, not
+  scanning. It is placed to bank a win early.
+- **Shell before JSON/Rust/Nix** on fallback severity, not frequency: a
+  summarizer that turns a 160-line script into 17 unnamed fragments is worse than
+  none, and shell is where that is true most often.
+- **Nix last** because it is last on volume and its masking (`''…''` strings with
+  `''${…}` escapes) is fiddly. Its position is a volume decision, not a
+  difficulty ranking — see §5 for why it earns a slot at all.
 
 ## 7. Open questions for Mighty
 
@@ -431,7 +599,10 @@ Phase 0 → 1 → 2 → 3 → harness → 4 → 5 → 6.
    `agr foo.xyz` still require `--all-files` / `-t text`?** I argue default-on:
    the tool's promise is to look, and an error is a refusal to look. The cost is
    that `agr dir/` becomes noisier, which is handled by the text-plausibility
-   filter.
+   filter. Related and still open after the binary decision: should an
+   explicitly-named binary file exit 1 (my proposal — it was asked for and could
+   not be read) or exit 0 with a `skipped` note (friendlier to `agr *` scripts
+   that would otherwise break on one `.png` in a glob)?
 2. **Item budget.** I proposed ≤1 item per 8 lines. The alternative is a fixed
    cap (`-n` semantics) which is simpler but hides structure in big files.
 3. **Should `--compare` be a user flag or a dev-only binary?** I lean dev-only
