@@ -455,38 +455,41 @@ impl Scanner {
         if title.is_empty() {
             return None;
         }
-        // The section runs to the last content line before the next banner, so
-        // `-x` on a banner returns the banner *and* what it introduces — which is
-        // what "section label" means. It contains the items in that region rather
-        // than overlapping them partially.
-        let stop = self.next_banner_line(i).unwrap_or(self.lines.len());
-        let last = (i..stop)
-            .rev()
-            .find(|&k| self.lines[k].kind != LineKind::Blank)
-            .unwrap_or(i)
-            .max(i);
+        // A banner *labels* the region under it, so its own span is its comment
+        // block and nothing more. Stretching it to the next banner made one
+        // header swallow 74 lines of a file, which is the over-segmentation this
+        // summarizer exists to remove — just moved into a single oversized item.
+        // A reader navigates to the banner and reads on from there; the items
+        // inside the region keep their own exact spans.
+        let mut last = i;
+        while last + 1 < self.lines.len() && self.lines[last + 1].kind == LineKind::Comment {
+            last += 1;
+        }
         let span = Span::new(self.lines[i].span.start, self.lines[last].span.end);
         Some(Decl::new(ItemKind::Section, truncate(&title, 80), span).extra("banner", "true"))
     }
 
-    /// Is line `i` separated from its neighbours by non-code lines?
+    /// Does line `i` stand alone as a label?
+    ///
+    /// Two conditions, and the first is the one that matters: a heading-shaped
+    /// comment must be the **first** line of its comment block. Without it every
+    /// line of a multi-line header comment becomes a banner, because each one is
+    /// short, ends in no full stop, and is followed by another comment rather
+    /// than by code — a 668-line script produced 19 banners that were really the
+    /// lines of two explanatory headers.
+    ///
+    /// The second is that code must follow closely. A banner introduces the
+    /// region under it; a comment block that runs to the end of the file, or into
+    /// another blank line and another comment, is prose.
     fn stands_alone(&self, i: usize) -> bool {
-        let before = i == 0 || self.lines[i - 1].kind != LineKind::Code;
-        let after = i + 1 >= self.lines.len() || self.lines[i + 1].kind != LineKind::Code;
-        before && after
+        let first_of_block = i == 0 || self.lines[i - 1].kind != LineKind::Comment;
+        let followed_by_code = self.lines[i + 1..]
+            .iter()
+            .find(|l| l.kind != LineKind::Blank)
+            .is_some_and(|l| l.kind == LineKind::Code);
+        first_of_block && followed_by_code
     }
 
-    /// The line of the next banner after `i`, if any.
-    fn next_banner_line(&self, i: usize) -> Option<usize> {
-        (i + 1..self.lines.len()).find(|&k| {
-            if self.lines[k].kind != LineKind::Comment {
-                return false;
-            }
-            let body = self.lines[k].original.trim_start().trim_start_matches('#');
-            let body = body.trim_end();
-            is_delimited_banner(body) || (looks_like_heading(body) && self.stands_alone(k))
-        })
-    }
 }
 
 /// Extend (or open) the current command run to include line `i`.
