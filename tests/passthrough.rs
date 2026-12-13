@@ -1,4 +1,4 @@
-//! `--passthrough-below <BYTES>`: under the limit, print the file like `cat`.
+//! `-b` / `--cat-below <BYTES>`: under the limit, print the file like `cat`.
 //!
 //! Summarizing costs a header, a kind count and one line per item. On a file
 //! small enough that this exceeds the file, the summary is a net loss in
@@ -75,17 +75,30 @@ fn size(rel: &str) -> usize {
 #[test]
 fn under_the_limit_output_is_byte_identical_to_the_file() {
     let rel = "haskell/Basic.hs";
-    let out = run(&[
-        "--passthrough-below",
-        &(size(rel) + 1).to_string(),
-        &path(rel),
-    ]);
+    let out = run(&["-b", &(size(rel) + 1).to_string(), &path(rel)]);
     assert_eq!(out.status, 0, "stderr: {}", out.stderr);
     assert_eq!(
         out.stdout,
         fixture_bytes(rel),
         "passthrough must reproduce the file exactly"
     );
+}
+
+/// The short and long forms are the same flag, so `-b` and `--cat-below`
+/// cannot drift apart.
+#[test]
+fn the_short_and_long_forms_agree() {
+    let rel = "haskell/Basic.hs";
+    let limit = "65536";
+    let short = run(&["-b", limit, &path(rel)]);
+    let long = run(&["--cat-below", limit, &path(rel)]);
+    assert_eq!(short.status, 0, "stderr: {}", short.stderr);
+    assert_eq!(long.status, 0, "stderr: {}", long.stderr);
+    assert_eq!(
+        short.stdout, long.stdout,
+        "-b and --cat-below must produce identical output"
+    );
+    assert_eq!(short.stdout, fixture_bytes(rel));
 }
 
 /// The whole point: no header, no kind counts, no `-- kind` grouping.
@@ -96,7 +109,7 @@ fn under_the_limit_output_is_byte_identical_to_the_file() {
 #[test]
 fn passthrough_adds_no_summary_decoration() {
     let rel = "haskell/Basic.hs";
-    let out = run(&["--passthrough-below", "65536", &path(rel)]);
+    let out = run(&["-b", "65536", &path(rel)]);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
         !text.contains("(haskell)"),
@@ -124,18 +137,14 @@ fn passthrough_adds_no_summary_decoration() {
 #[test]
 fn at_the_limit_the_file_is_still_summarized() {
     let rel = "haskell/Basic.hs";
-    let exact = run(&["--passthrough-below", &size(rel).to_string(), &path(rel)]);
+    let exact = run(&["-b", &size(rel).to_string(), &path(rel)]);
     assert_eq!(exact.status, 0, "stderr: {}", exact.stderr);
     assert!(
         String::from_utf8_lossy(&exact.stdout).contains("(haskell)"),
         "a file of exactly the limit must be summarized"
     );
 
-    let under = run(&[
-        "--passthrough-below",
-        &(size(rel) + 1).to_string(),
-        &path(rel),
-    ]);
+    let under = run(&["-b", &(size(rel) + 1).to_string(), &path(rel)]);
     assert_eq!(
         under.stdout,
         fixture_bytes(rel),
@@ -160,7 +169,7 @@ fn without_the_flag_small_files_are_summarized() {
 #[test]
 fn over_the_limit_the_file_is_summarized() {
     let rel = "rust/basic.rs";
-    let out = run(&["--passthrough-below", "64", &path(rel)]);
+    let out = run(&["-b", "64", &path(rel)]);
     assert_eq!(out.status, 0, "stderr: {}", out.stderr);
     assert!(
         String::from_utf8_lossy(&out.stdout).contains("(rust)"),
@@ -188,7 +197,7 @@ fn invalid_utf8_passes_through_unaltered() {
         b"key = \"a fairly long and perfectly valid value\"\nnote = \"\xff\xfe\"\ntrailing\n";
     std::fs::write(&file, bytes).unwrap();
 
-    let out = run(&["--passthrough-below", "4096", &file.to_string_lossy()]);
+    let out = run(&["-b", "4096", &file.to_string_lossy()]);
     assert_eq!(out.status, 0, "stderr: {}", out.stderr);
     assert_eq!(out.stdout, bytes, "raw bytes must survive unaltered");
 
@@ -207,7 +216,7 @@ fn a_file_without_a_trailing_newline_gains_none() {
     let bytes: &[u8] = b"(a=1)";
     std::fs::write(&file, bytes).unwrap();
 
-    let out = run(&["--passthrough-below", "4096", &file.to_string_lossy()]);
+    let out = run(&["-b", "4096", &file.to_string_lossy()]);
     assert_eq!(out.status, 0, "stderr: {}", out.stderr);
     assert_eq!(out.stdout, bytes);
 
@@ -222,7 +231,7 @@ fn an_empty_file_produces_no_output() {
     let file = dir.join("empty.src");
     std::fs::write(&file, b"").unwrap();
 
-    let out = run(&["--passthrough-below", "4096", &file.to_string_lossy()]);
+    let out = run(&["-b", "4096", &file.to_string_lossy()]);
     assert_eq!(out.status, 0, "stderr: {}", out.stderr);
     assert!(out.stdout.is_empty(), "stdout was {:?}", out.stdout);
 
@@ -243,7 +252,7 @@ fn a_small_binary_file_is_skipped_not_catted() {
     let file = dir.join("tiny.png");
     std::fs::write(&file, [0x89, b'P', b'N', b'G', 0x00, 0x01, 0x02]).unwrap();
 
-    let out = run(&["--passthrough-below", "4096", &file.to_string_lossy()]);
+    let out = run(&["-b", "4096", &file.to_string_lossy()]);
     assert_eq!(out.status, 1, "a binary file is still an error");
     assert!(out.stdout.is_empty(), "no bytes may be emitted");
     assert!(
@@ -264,16 +273,10 @@ fn a_small_binary_file_is_skipped_not_catted() {
 #[test]
 fn structured_output_formats_refuse_the_flag() {
     for format in ["json", "labels", "offsets"] {
-        let out = run(&[
-            "--passthrough-below",
-            "65536",
-            "-o",
-            format,
-            &path("haskell/Basic.hs"),
-        ]);
+        let out = run(&["-b", "65536", "-o", format, &path("haskell/Basic.hs")]);
         assert_eq!(out.status, 2, "-o {format} must be refused");
         assert!(
-            out.stderr.contains("passthrough"),
+            out.stderr.contains("--cat-below"),
             "the error must name the flag: {}",
             out.stderr
         );
@@ -286,13 +289,7 @@ fn structured_output_formats_refuse_the_flag() {
 /// answer than the summary it replaced, not a cheaper one.
 #[test]
 fn extraction_wins_over_passthrough() {
-    let out = run(&[
-        "--passthrough-below",
-        "65536",
-        "-x",
-        "Name",
-        &path("haskell/Basic.hs"),
-    ]);
+    let out = run(&["-b", "65536", "-x", "Name", &path("haskell/Basic.hs")]);
     assert_eq!(out.status, 0, "stderr: {}", out.stderr);
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim_end(),
@@ -309,15 +306,7 @@ fn extraction_wins_over_passthrough() {
 #[test]
 fn item_filters_are_reported_as_inapplicable() {
     let rel = "haskell/Basic.hs";
-    let out = run(&[
-        "--passthrough-below",
-        "65536",
-        "-k",
-        "function",
-        "-n",
-        "2",
-        &path(rel),
-    ]);
+    let out = run(&["-b", "65536", "-k", "function", "-n", "2", &path(rel)]);
     assert_eq!(out.status, 0, "stderr: {}", out.stderr);
     assert_eq!(
         out.stdout,
@@ -337,7 +326,7 @@ fn item_filters_are_reported_as_inapplicable() {
 #[test]
 fn stdin_passes_through() {
     let input: &[u8] = b"# Heading\n\nbody\n";
-    let out = run_with_stdin(&["--passthrough-below", "4096", "-"], Some(input));
+    let out = run_with_stdin(&["-b", "4096", "-"], Some(input));
     assert_eq!(out.status, 0, "stderr: {}", out.stderr);
     assert_eq!(out.stdout, input);
 }
@@ -359,7 +348,7 @@ fn each_file_is_decided_separately() {
     );
     assert!(size(small) < 256 && size(large) > 512);
 
-    let out = run(&["--passthrough-below", "256", &path(small), &path(large)]);
+    let out = run(&["-b", "256", &path(small), &path(large)]);
     assert_eq!(out.status, 0, "stderr: {}", out.stderr);
 
     // Paths are sorted before processing (`walk::expand`), so `rust/basic.rs`
@@ -386,7 +375,7 @@ fn each_file_is_decided_separately() {
 fn a_passed_through_file_gets_no_path_header() {
     let small = "shell/no_shebang.sh";
     let large = "rust/basic.rs";
-    let out = run(&["--passthrough-below", "256", &path(small), &path(large)]);
+    let out = run(&["-b", "256", &path(small), &path(large)]);
     assert_eq!(out.status, 0, "stderr: {}", out.stderr);
 
     let text = String::from_utf8_lossy(&out.stdout);

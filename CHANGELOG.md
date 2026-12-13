@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **`--passthrough-below <BYTES>`**: print files smaller than `N` bytes verbatim
+- **`-b`, `--cat-below <BYTES>`**: print files smaller than `N` bytes verbatim
   instead of summarizing them. A summary costs a header, a kind count and a line
   per item, so on a small file it can be longer than the file it describes; below
   a size the caller chooses, `agr` now emits the file's own bytes and nothing

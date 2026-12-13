@@ -120,8 +120,8 @@ struct Cli {
     /// unparseable — so combining the flag with them is an error rather than a
     /// flag that is silently ignored. `-x` likewise wins: it names one item, and
     /// answering with the whole file would be a worse answer, not a cheaper one.
-    #[arg(long, value_name = "BYTES")]
-    passthrough_below: Option<usize>,
+    #[arg(short = 'b', long, value_name = "BYTES")]
+    cat_below: Option<usize>,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
@@ -204,8 +204,8 @@ fn run() -> Result<ExitCode> {
     // document from the one `-o json|labels|offsets` promises, and a caller
     // parsing a JSON stream cannot skip it — so refuse the combination up front
     // rather than emit a stream that is half JSON and half raw file.
-    if cli.passthrough_below.is_some() && cli.out != OutFormat::Text {
-        bail!("--passthrough-below writes raw file bytes; it cannot be combined with -o json, labels or offsets");
+    if cli.cat_below.is_some() && cli.out != OutFormat::Text {
+        bail!("--cat-below writes raw file bytes; it cannot be combined with -o json, labels or offsets");
     }
 
     // A passed-through file has no items for these to act on, so they apply to
@@ -272,13 +272,13 @@ fn run() -> Result<ExitCode> {
         // `-x` wins over passthrough. Extraction asks for a *named* item's
         // bytes; answering with the whole file would be a worse answer than the
         // summary it replaced, not a cheaper one.
-        if cli.extract.is_none() && passthrough::applies(&source, cli.passthrough_below) {
+        if cli.extract.is_none() && passthrough::applies(&source, cli.cat_below) {
             // `print!` and a raw handle share stdout's buffer, but ordering
             // between them is only guaranteed if the text written so far is
             // flushed before the bytes go out.
             if !noticed && !dropped.is_empty() {
                 eprintln!(
-                    "agr: --passthrough-below: {} ignored for passed-through files (no items to act on)",
+                    "agr: --cat-below: {} ignored for passed-through files (no items to act on)",
                     dropped.join(", ")
                 );
                 noticed = true;

@@ -297,11 +297,10 @@ agr [OPTIONS] <PATH>...
   -s, --search <REGEX>     Keep only items whose own bytes match
   -x, --extract <SELECTOR> Print the exact bytes of matching item(s)
       --no-noise           Drop structural items (log sections, imports)
+  -b, --cat-below <BYTES>  Print files smaller than this verbatim, with no summary
       --no-recursive       Do not descend into subdirectories
       --all-files          Include unknown extensions when walking
       --list-formats       Print formats and kinds
-      --passthrough-below <BYTES>
-                           Print files smaller than this verbatim, with no summary
 
   Log file options ('ci-log' and 'gha' file types):
   -l, --log-level <L>      info | warning | error
@@ -314,7 +313,7 @@ Paths may be files or directories. Directories are walked recursively, skipping
 build output (`.git`, `dist-newstyle`, `target`, `node_modules`, `vendor`, ...)
 and hidden files, and keeping only recognised extensions unless `--all-files`.
 
-## Small files: `--passthrough-below`
+## Small files: `-b` / `--cat-below`
 
 A summary costs bytes: a header, a kind count, and one line per item. That is
 the right trade on a 6,000-line log and the wrong one on a 300-byte module,
@@ -324,8 +323,8 @@ read by a person or fed straight back to a model — so it is stated rather than
 guessed:
 
 ```
-$ agr --passthrough-below 2048 src/tiny.rs     # 300 bytes: the file, verbatim
-$ agr --passthrough-below 2048 src/huge.hs     # 4,000 lines: a summary
+$ agr -b 2048 src/tiny.rs     # 300 bytes: the file, verbatim
+$ agr -b 2048 src/huge.hs     # 4,000 lines: a summary
 ```
 
 Under the limit the file's own bytes go to stdout and nothing else — no header,
@@ -336,9 +335,8 @@ it would have reading the file directly, and gets the bytes rather than a
 description of them.
 
 The limit is **exclusive**: a file of exactly `N` bytes is summarized, so
-`--passthrough-below 2048` reads as "smaller than 2048". Each file is decided on
-its own size, so a directory walk passes through the small files and summarizes
-the large ones.
+`-b 2048` reads as "smaller than 2048". Each file is decided on its own size, so
+a directory walk passes through the small files and summarizes the large ones.
 
 Three things deliberately do not pass through:
 

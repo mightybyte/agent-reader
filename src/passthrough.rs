@@ -10,9 +10,9 @@
 //! *every* read through it — an agent harness replacing `FILE_READ`. Such a
 //! caller does not choose per file whether a summary pays off; the format does,
 //! and so does the reader's own token accounting. So the crossover point is
-//! stated by the caller via `--passthrough-below <BYTES>`, and this module
-//! implements the two answers it implies: is this file under the limit, and
-//! what does "print it instead" mean.
+//! stated by the caller via `-b` / `--cat-below <BYTES>`, and this module
+//! implements the two answers it implies: is this file under the limit, and what
+//! does "print it instead" mean.
 //!
 //! ## Exactly `cat`
 //!
