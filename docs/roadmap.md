@@ -505,6 +505,33 @@ Ranked above Rust because the fallback fails hard (one item for the whole file)
 rather than merely suboptimally, and a JSON file is precisely the case where
 dumping the file is most expensive and a key outline most useful.
 
+**Status: done (#8).** `src/lang/json.rs`, detected by `.json`/`.jsonl`/`.ndjson`
+and by content for extension-less files. All seven bullets above are implemented
+as written.
+
+What the implementation learned, worth recording because it changes the shape of
+the answer rather than the wording:
+
+- **A parser, not a scanner, and for a reason particular to this format.** The
+  "tolerant scanning" argument that governs every other summarizer does not apply
+  to a closed grammar, and the thing a scanner cannot produce is an exact byte
+  span per key. `serde_json` would parse it all correctly but throws the offsets
+  away, so the module carries a ~200-line recursive-descent parser and
+  `tests/json.rs` checks every `valid_json` verdict against `serde_json`.
+- **Phase 1's indent-floor scan does not, in fact, exist.** The issue and the
+  paragraph above both say a 2,000-line JSON file "already" goes from one section
+  to one per top-level key. Measured on unmodified `main`, it does not: a
+  2,018-line object summarizes to **one** `text` section covering the whole file.
+  The indent-floor rule for `.json` was planned in Phase 1 §5 but never landed,
+  so this phase is an upgrade from nothing rather than from a heuristic. The
+  bullets above are still the right description of *what* the summarizer adds;
+  the "already improved" framing was optimistic.
+- **Spans needed a format-specific rule.** Every other item's span covers its
+  own last line, because that is what keeps separator bytes owned by something.
+  In JSON, a JSONL record's fields and a minified object's keys share a line by
+  construction, so no single span can cover it. Items now partition the line and
+  `tests/properties.rs` P2 checks the group's coverage instead of each item's.
+
 ### Phase 7 — Rust
 
 **1.1% of reads, 781 files / 13 MB.** Mighty's own stack, and the language

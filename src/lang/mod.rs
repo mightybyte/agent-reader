@@ -5,6 +5,7 @@ pub mod diff;
 pub mod gha;
 pub mod haskell;
 pub mod javascript;
+pub mod json;
 pub mod markdown;
 pub mod python;
 pub mod rust;

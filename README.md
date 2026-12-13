@@ -55,6 +55,7 @@ ci.log (ci-log) 545210 lines, 5 items
 | `rust` | `.rs` | `use` (grouped), `mod`, `struct`, `enum`, `trait`, `impl` with the trait/type in the label, `fn`, `type`, `const`, `static`, `macro_rules!`, with attributes and doc comments folded into the item they annotate and `fn`s nested under their `impl` |
 | `markdown` | `.md`, `.markdown`, `.mdx`, content | headings |
 | `diff` | `.diff`, `.patch`, content | files, hunks, renames, mode changes, binary files |
+| `json` | `.json`, `.jsonl`, `.ndjson`, content (a real parse) | top-level keys (JSON object), sampled array elements, or the key union across a JSONL file's first 100 records |
 
 Detection is extension first, then content sniffing, so extension-less logs and
 misnamed files still work.
@@ -413,6 +414,43 @@ remembered and used as the stop point **only if the literal never closes**.
 Making it a stop condition instead of a fallback was a real bug: it truncated
 strings whose content is itself Rust source, which is most of a test file.
 
+### JSON is the one format that gets a parser
+
+Every other summarizer here is a scanner, and the reason is stated above: a real
+parser for Haskell or TypeScript needs the compiler's world and refuses files
+mid-edit. **None of that applies to JSON.** Its grammar is closed, tiny and
+unambiguous; there is no dialect to guess at and no partial-file tolerance to
+preserve. So `src/lang/json.rs` carries a recursive-descent parser, and it earns
+its place for one reason the other formats cannot have: it returns **exact byte
+spans**, which a scanner cannot get right here. The indent-floor heuristic lands
+*inside* a nested array element and reports the "key" as a bare `{`.
+
+`serde_json` is already a dependency, and it would parse all of this correctly —
+but it discards offsets, and spans reconstructed afterwards by searching for the
+key again are wrong exactly when the file is interesting (the same key at two
+depths, a repeated value). The hand-written parser is not taken on trust:
+`tests/json.rs` cross-checks every `valid_json` verdict against `serde_json` on
+real files, so the reference implementation adjudicates wherever the two could
+disagree about acceptance.
+
+Three bounds, because JSON files are where the corpus's pathological sizes live:
+
+- **Depth 128.** A `[[[[…]]]]` file would blow the stack unbounded, so the
+  descent stops at 128 — the same limit `serde_json` uses by default, so
+  "invalid" means the same set of files both ways.
+- **A JSONL walk that stops at 32 MiB.** The corpus has a 1.6 GB `.jsonl`; past
+  the window the count is a lower bound and `shape` says `jsonl-unbounded`. The
+  1.6 GB case finishes in 0.11 s and, measured, uses *less* resident memory than
+  the `text` fallback on the same file.
+- **A 200-item budget.** A 5,000-key object still reports its exact key count,
+  but emits the first 200 and says so in `keys_shown`, because one item per eight
+  lines is the budget a summary is worth reading within.
+
+A `.json` that does not parse is **not an error**: it is
+`metadata.valid_json = false` plus the error and its line, and the keys that did
+parse are still reported. An 80-key config with one trailing comma has 79 keys
+and one defect, and answering with only the defect would be the wrong way round.
+
 ### Layout by column 1
 
 Top-level declarations start at column 1 and run until the next column-1 line
@@ -684,6 +722,37 @@ A bare string *statement* that is not first — a SQL blob assigned to nothing �
 not a docstring, and neither is a function's docstring: the function is already an
 item, and its documentation is not structure of the module.
 
+### JSON against the fallback
+
+The same §4 harness, on 1,199 real `.json` files from `~/code` (the whole JSON
+surface under that tree under 2 MB, node_modules excluded):
+
+| corpus | files | items | sections | R | boundary recall | boundary precision | IoU | label quality | junk rate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| json | 1,199 | 8,354 | 1,199 | 0.14 | 0.01 | 0.05 | 0.13 | 0.89 | 0.95 |
+
+The headline is the one that matters here and it is not a ratio: **8,354 items
+from 1,199 files where the fallback produces 1,199 sections** — exactly one item
+per file, the failure the issue names.
+
+The other columns are honest and unpromising, so read them with the split that
+causes them. 57 of those files are *minified* — tens of keys on one line — and
+they are 16% of the items:
+
+| corpus | files | items | sections | R | boundary recall | boundary precision | IoU | label quality | junk rate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| minified | 57 | 605 | 57 | 0.09 | 0.08 | 0.84 | 0.08 | 0.48 | 0.16 |
+| pretty-printed | 1,142 | 7,749 | 1,142 | 0.15 | 0.00 | 0.01 | 0.14 | 0.92 | 0.99 |
+
+For minified files the fallback is *right* on the boundaries — `boundary
+precision 0.84` — because one section really is one file. For pretty-printed
+files it is wrong on all of them (`precision 0.01`) and right on none of the
+items' starts (`recall 0.00`), which is the whole argument for the summarizer.
+`IoU 0.14` is low and is not a defect: a 96-key object gives 96 small spans
+inside the one big section, so every per-item IoU is small by construction. The
+metric is a sanity check across formats, not a target for a format whose items
+nest inside one region.
+
 ### Real corpora
 
 Beyond unit tests, the summarizers were run against real corpora:
@@ -697,6 +766,11 @@ Beyond unit tests, the summarizers were run against real corpora:
 - **2,762 real Python files**, 31,817 items: zero violations of any span
   invariant — every span in range, starting on its own line, nested or disjoint
   from every other, with no whitespace-only gap between items.
+- **1,199 real `.json` files** from `~/code`, 43 of them minified, through
+  `cargo run --release --example invariants`: zero span violations. The checker
+  reported 558 before two defects were fixed, so it is not vacuous — an item's
+  span that stopped at its value's last byte left the separator comma owned by
+  nothing, and a JSONL record's leading `{` was unowned for the same reason.
 - **19,543 files across `~/code`** through `cargo run --example invariants`:
   zero TypeScript/JavaScript violations (377 remain, all pre-existing Markdown
   defects with empty labels — verified identical on unmodified `main`).
