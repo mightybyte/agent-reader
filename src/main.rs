@@ -39,18 +39,30 @@ struct Cli {
     #[arg(short = 'n', long, value_name = "N")]
     max_items: Option<usize>,
 
-    /// Minimum severity for diagnostics: info, warning, or error.
-    #[arg(short = 's', long, value_name = "LEVEL")]
-    min_severity: Option<String>,
+    /// Minimum log level for diagnostics: info, warning, or error.
+    ///
+    /// Meaningful only for log formats (ci-log, gha), the only formats that
+    /// assign severities to their items. For other formats nothing is removed.
+    #[arg(short = 'l', long, value_name = "LEVEL")]
+    #[arg(help_heading = "Log file options ('ci-log' and 'gha' file types)")]
+    log_level: Option<String>,
 
     /// Omit structural / low-signal items (log sections, summary notes,
     /// Haskell imports).
+    ///
+    /// Applies to every format, but what it drops is per format: source
+    /// formats drop imports, ci-log drops sections and notes, text drops
+    /// dividers; json, diff, markdown and gha drop nothing.
     #[arg(long)]
     no_noise: bool,
 
     /// Report only failures and the structure leading to them. For a CI log
     /// this is the job → step → diagnostic path, with no passing steps.
+    ///
+    /// Log formats only (ci-log, gha): they are the only formats that
+    /// produce failures. For other formats everything is kept.
     #[arg(long, alias = "failures")]
+    #[arg(help_heading = "Log file options ('ci-log' and 'gha' file types)")]
     failures_only: bool,
 
     /// Print the exact file bytes for the matching item(s) instead of a
@@ -130,13 +142,13 @@ fn run() -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
 
-    let min_severity = match cli.min_severity.as_deref() {
+    let min_severity = match cli.log_level.as_deref() {
         None => None,
         Some(s) => Some(match s {
             "info" => Severity::Info,
             "warning" | "warn" => Severity::Warning,
             "error" => Severity::Error,
-            other => bail!("unknown severity {other:?} (expected info, warning or error)"),
+            other => bail!("unknown log level {other:?} (expected info, warning or error)"),
         }),
     };
 
