@@ -5,6 +5,7 @@ use anyhow::{bail, Context, Result};
 use clap::{Parser, ValueEnum};
 
 use agent_reader::item::{ItemKind, Severity};
+use agent_reader::find::{self, Needle};
 use agent_reader::output::{self, Format};
 use agent_reader::select::{self, Selector};
 use agent_reader::summarize::{self, SummaryOptions};
@@ -40,8 +41,13 @@ struct Cli {
     max_items: Option<usize>,
 
     /// Minimum severity for diagnostics: info, warning, or error.
-    #[arg(short = 's', long, value_name = "LEVEL")]
+    #[arg(long = "min-severity", value_name = "LEVEL")]
     min_severity: Option<String>,
+
+    /// Search file content for a regex and keep only items whose bytes match.
+    /// The pattern is matched against the item's `[start, end)` byte range.
+    #[arg(short = 's', long, value_name = "REGEX")]
+    search: Option<String>,
 
     /// Omit structural / low-signal items (log sections, summary notes,
     /// Haskell imports).
@@ -203,6 +209,36 @@ fn run() -> Result<ExitCode> {
         };
 
         let mut summary = summarizer.summarize(&source, &opts);
+
+        // Content search: `-s` keeps only items whose bytes match the needle.
+        // The match count is printed to stderr so a caller can verify it
+        // against an independent tool like ripgrep.
+        if let Some(spec) = &cli.search {
+            let needle = match Needle::parse(spec, false) {
+                Ok(n) => n,
+                Err(e) => {
+                    eprintln!("agr: invalid search needle: {e}");
+                    return Ok(ExitCode::from(2));
+                }
+            };
+            let matches = find::find(&source, &needle);
+            let total_matches = matches.len();
+            // Keep items whose span contains at least one match.
+            summary.items.retain(|item| {
+                matches.iter().any(|m| {
+                    m.span.start >= item.span.start && m.span.end <= item.span.end
+                })
+            });
+            summary.total_items = summary.items.len();
+            eprintln!(
+                "agr: {}: {} match{} in {} item{}",
+                summary.path,
+                total_matches,
+                if total_matches == 1 { "" } else { "es" },
+                summary.items.len(),
+                if summary.items.len() == 1 { "" } else { "s" },
+            );
+        }
 
         if let Some(sel_text) = &cli.extract {
             // Selection must see every filtered item, including ones the

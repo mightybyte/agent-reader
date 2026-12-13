@@ -163,7 +163,7 @@ pub fn detect(source: &Source) -> Option<Box<dyn Summarize>> {
 }
 
 /// Extensions that identify a format without inspecting the content.
-fn detect_by_exact_path(path: &Path) -> Option<Box<dyn Summarize>> {
+pub fn detect_by_exact_path(path: &Path) -> Option<Box<dyn Summarize>> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())?
