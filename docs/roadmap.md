@@ -364,6 +364,8 @@ of the item's span — this is what a naive scanner gets wrong), module-level
 `CONSTANT =`, `import`, `if __name__ == "__main__"`, nested methods.
 Signatures fold into definitions exactly as the Haskell summarizer does.
 
+Landed. See below.
+
 ### Phase 4 — Diff / patch
 
 **1.6% of reads (75 of 4,819)** — and the on-disk count (153 files) is a
@@ -383,6 +385,50 @@ of them touching tests".
 
 Cheapest item on the list: the format is already structured, so this is pattern
 matching, not scanning — roughly 150 lines.
+
+**Landed.** Format name `diff`, in `src/lang/diff.rs`; items as specified, plus
+`rename`, `mode` and `binary` as kinds of their own so a file with no hunks at all
+is still legible. A `file` item's span covers its section, so its hunks nest inside
+it and `-x path` returns the whole file's diff. Hunks carry `extras.at`, the
+new-file range in git's notation (`45,7`), because a label is a name and a name is
+not an address for `git log -L`.
+
+The acceptance measurement, on the corpus of **190 real diff/patch files** under
+`~/code` (120,867 lines):
+
+| | diff | `text` fallback |
+| --- | ---: | ---: |
+| items | 2,811 (870 `file`, 1,648 `hunk`) | 1,896 |
+| lines per item | **43.0** | 63.7 |
+| lines per named unit | 73.3 per hunk | **66.6 per unnamed section** |
+
+The third row is the honest reading: the fallback produces *fewer* items than
+there are hunks, so it is not "more tokens for less information" here — it is
+regions that are 66.6 lines long on average, labelled with whatever their first
+line happened to be. The 1,495-line review file the numbers above describe is the
+closest real analogue to the issue's 1,558-line example: **10 files, 40 hunks, 4
+of them under `test/`**, against **44.0 lines per unnamed section** from the
+fallback. The issue predicted 9 files / 41 hunks on its own file; that file is not
+on this machine, so this is a comparable shape rather than the same measurement.
+
+Correctness is checked against an independent count rather than against the parser
+alone: across all 190 files the summarizer reports **1,648 hunk items for 1,648
+`@@` lines** and **870 file items for 867 `diff --git` headers** (the 3 extra are
+non-git patches that use a bare `---`/`+++` pair). `cargo run --example
+invariants` over the same 190 files: **0 span violations**.
+
+The hazards the issue names are each a test in `src/lang/diff.rs` and a case in
+`tests/fixtures/diff/hostile.diff`: a `@@` context containing `@@`, `+++`/`---`
+read as content, added lines containing `diff --git` or `@@`, `\ No newline at
+end of file`, binary and mode-only diffs with no hunks, and a hunk body mentioning
+`diff --git` in an added doc line. Hunk extents come from the header's own counts,
+which is what makes that last one not start a new file.
+
+`git format-patch` headers are deliberately not itemised — the `From:`/`Subject:`/
+diffstat preamble is prose, and a `subject` kind would be an unfilterable item in
+every patch's summary. Nothing is misparsed: `---` alone is the mail separator,
+`--- ` with a trailing space is a file header, and a `--- a/x` pair quoted in a
+commit message must be indented to survive mail transport.
 
 ### Phase 5 — Shell
 
@@ -476,6 +522,33 @@ Ranked above Rust because the fallback fails hard (one item for the whole file)
 rather than merely suboptimally, and a JSON file is precisely the case where
 dumping the file is most expensive and a key outline most useful.
 
+**Status: done (#8).** `src/lang/json.rs`, detected by `.json`/`.jsonl`/`.ndjson`
+and by content for extension-less files. All seven bullets above are implemented
+as written.
+
+What the implementation learned, worth recording because it changes the shape of
+the answer rather than the wording:
+
+- **A parser, not a scanner, and for a reason particular to this format.** The
+  "tolerant scanning" argument that governs every other summarizer does not apply
+  to a closed grammar, and the thing a scanner cannot produce is an exact byte
+  span per key. `serde_json` would parse it all correctly but throws the offsets
+  away, so the module carries a ~200-line recursive-descent parser and
+  `tests/json.rs` checks every `valid_json` verdict against `serde_json`.
+- **Phase 1's indent-floor scan does not, in fact, exist.** The issue and the
+  paragraph above both say a 2,000-line JSON file "already" goes from one section
+  to one per top-level key. Measured on unmodified `main`, it does not: a
+  2,018-line object summarizes to **one** `text` section covering the whole file.
+  The indent-floor rule for `.json` was planned in Phase 1 §5 but never landed,
+  so this phase is an upgrade from nothing rather than from a heuristic. The
+  bullets above are still the right description of *what* the summarizer adds;
+  the "already improved" framing was optimistic.
+- **Spans needed a format-specific rule.** Every other item's span covers its
+  own last line, because that is what keeps separator bytes owned by something.
+  In JSON, a JSONL record's fields and a minified object's keys share a line by
+  construction, so no single span can cover it. Items now partition the line and
+  `tests/properties.rs` P2 checks the group's coverage instead of each item's.
+
 ### Phase 7 — Rust
 
 **1.1% of reads, 781 files / 13 MB.** Mighty's own stack, and the language
@@ -488,6 +561,59 @@ the label), `fn`, `type`, `const`, `static`, `macro_rules!`, attributes folded
 into the following item, doc comments folded in. Masking: `//`, `/* */` (nested
 — Rust allows it), raw strings `r#"…"#`, char literals, lifetimes vs char
 literals (the `'a` ambiguity, same trap as Haskell primes).
+
+**Landed.** Format name `rust`; items as specified, plus `mod` as a kind of its
+own. `fn`s nest one level under their `impl` or `trait`, which is the whole
+point: the `impl`-body collapse is what put Rust at 32.5%. The masker handles
+all three hazards (nested block comments, raw strings by hash count, the `'a`
+lifetime/char-literal ambiguity). Two additions the corpus forced:
+`unsafe extern "C" { … }` and macro bodies (`thread_local! { … }`,
+`bitflags! { … }`) are *skipped* rather than scanned, because their contents are
+tokens and not module items; and a Rust string may span lines, so an
+unterminated one resynchronises at the first column-0 declaration *only when it
+never closes* — making that a stop condition truncated strings whose content is
+Rust source, which is most of a test file.
+
+The §4 harness is `cargo run --release --example compare -- -t rust <dir>`.
+Real baseline on 3,913 files from `~/.cargo/registry`:
+
+| corpus | files | items | sections | R | boundary recall | boundary precision | IoU | label quality | junk rate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| rs | 3,913 | 142,233 | 157,262 | 1.11 | 0.39 | 0.36 | 0.49 | 0.91 | 0.04 |
+
+Label quality 0.91 against the fallback's ~0.0 is the acceptance shape; the 9%
+that are not bare names are `impl` labels carrying a trait and a type, which §3
+asks for by name. R = 1.11 against TypeScript's 1.67 is expected rather than a
+weakness: Rust's top level is denser, so the fallback over-segments less.
+
+**The §3 column-0 metric does not reproduce.** §3 put Rust at 32.5% of column-0
+brace openers beginning a section. On these 700 files the same detector gives
+28.1% for `rust` and 27.8% for the fallback — no gap — because the denominator is
+dominated by lines that are not declarations: a bare `{`, a `use a::{`
+continuation, the tail of a multi-line `-> Result<(), Error>` signature, and
+macro bodies. §3 measured 781 hand-written files with a different regex, so the
+two numbers are not comparable and this document does not claim 32.5% → X.
+
+The structure that metric was a proxy for *is* measurable, and it moves. For
+every `fn` reported inside an `impl`, does the fallback start a section at the
+same line?
+
+| | n | fallback starts a section there |
+| --- | ---: | ---: |
+| `fn` inside an `impl` | 8,714 | **66.7%** |
+| free `fn` | 5,624 | 41.3% |
+
+A third of methods are not region starts for the fallback. Span invariants hold
+on all 3,913 files (`cargo run --example invariants`): zero Rust violations.
+Coverage: `lang/rust.rs` 93.3%, `scan.rs` 91.6%, total 92.8%.
+
+Fuzzing (436 hostile and byte-mutated `.rs` inputs) found one real defect rather
+than fuzz-only noise: the mask is built from the *decoded* text, which is longer
+than the file when the file is not valid UTF-8, so every offset after the first
+bad byte drifted. Spans can now be clamped, widened to cover their last line,
+and reconciled so no two items straddle each other. 906 invariant findings
+before, zero after — which is the state a summarizer pointed at files mid-edit
+should be in.
 
 ### Phase 8 — Nix
 
@@ -700,3 +826,135 @@ Phase 0 → 1 → 2 → 3 → harness → 4 → 5 → 6 → 7 → 8.
    measurement. Say if you want it generalised anyway — it is genuinely a
    judgement call about how much of the fallback to engineer versus how much to
    let per-language support absorb.
+
+## 8. Phase 3 result — Python
+
+**Landed.** Format name `python`, detected by `.py`, `.pyi` and `.pyw`. Items as
+specified, plus `main` as a kind of its own for the guard, so `-k main` can ask
+for it. Three decisions the fixtures forced:
+
+1. **A decorator run is part of the definition that follows it**, and the span
+   starts at the *first* decorator. `-x SessionConfig` therefore returns
+   `@dataclass(frozen=True)` on line 1 of the extracted text — something that
+   could be pasted back into a file — rather than a class whose decorator was
+   left behind. Methods get the same rule one level down (`@property`,
+   `@functools.cached_property`, `@abstractmethod`, `@overload`).
+2. **A line inside a multi-line string is not a dedent.** This is Python's
+   analogue of the JSX trap. A docstring or SQL blob whose text sits at column 0
+   looks like the end of every enclosing block, so `return """\ndef fake(): pass
+   """` inside a method would eject that method from its class. The masker
+   records literal spans and the block scan jumps multi-line ones whole. This was
+   a real defect before the fix, caught by the fixture that now pins it.
+3. **`CONSTANT =` requires an all-upper-case name.** `app = Flask(__name__)` is a
+   value, and one item per module-level assignment decomposes a script into its
+   statements — the same mistake §3 records for the fallback's `const` rule.
+
+### The harness answers the question §3 set for it
+
+`cargo run --release --example compare -- -t python <dir>`. Baseline on **2,762
+files** (the `~/code` Python corpus with vendored directories excluded), custom
+against fallback:
+
+| corpus | files | items | sections | R | boundary recall | boundary precision | IoU | label quality | junk rate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| py | 2,762 | 31,817 | 116,589 | 3.66 | 0.83 | 0.23 | 0.78 | 1.00 | 0.04 |
+
+**Label quality 1.00 against the fallback's ~0.0** is the axis custom support was
+expected to win on, and it wins it completely: the fallback labels regions
+`def fold_diacritics(text: str) -> str:` and the summarizer labels them
+`fold_diacritics`. Kinds are the other half, and they are not a quality
+difference at all but a capability one — the fallback has one kind, so it cannot
+answer `-k function`.
+
+Boundary recall 0.83 with IoU 0.78 is the highest of any language so far
+(Haskell 0.40 / 0.85, TypeScript 0.53 / 0.69), exactly what §3 predicted from
+the detector-free 87.5% figure: Python's top level is a flat sequence of column-0
+statements with no nesting to collapse, so the fallback's blank-line rule and the
+summarizer's grammar agree about where regions start nearly always.
+
+**R = 3.66 is correspondingly less meaningful** — and that is the useful result.
+The fallback over-segments *inside* bodies while starting in the right place, so
+R measures three-and-a-half paragraphs per definition rather than
+three-and-a-half wrong boundaries. The "labels and kinds, not grouping" claim in
+§3 and §5 is now a measurement rather than a prediction.
+
+Per-repository spread, where the claim is tested rather than averaged:
+
+| repo | files | R | boundary recall | IoU | label quality |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| forma | 44 | 1.59 | 0.88 | 0.87 | 1.00 |
+| vtag | 38 | 4.43 | 0.93 | 0.82 | 1.00 |
+| zeroclaw | 17 | 3.26 | 0.89 | 0.84 | 1.00 |
+| hermes-agent | 12,913 | 5.25 | 0.76 | 0.72 | 1.00 |
+| ai-research | 173 | 5.68 | 0.73 | 0.71 | 1.00 |
+| claude-plugins-official | 34 | 2.70 | 0.63 | 0.62 | 1.00 |
+| llama-dspine | 268 | 1.79 | 0.47 | 0.49 | 1.00 |
+
+`llama-dspine` is the low outlier on IoU (0.49), the same role `.js` played in
+Phase 2: heavily generated model code, where a generated function's body holds
+another generated function. The summarizer reports the outer one; the fallback
+reports both. That is a nesting-level difference, not a missing declaration —
+which is the direction to fail in, and the reason the phase 2 conclusion (a
+wrapper's contents at `depth + 1` cost IoU without costing correctness) applies
+unchanged here.
+
+Span invariants hold on all 2,762 files (`cargo run --release --example
+invariants`): zero Python violations. The issue's third acceptance criterion —
+"harness must show measurable improvement over the fallback on label quality; if
+it does not, delete the implementation and keep the fallback" — is met, so the
+implementation stays.
+
+### Follow-up: the docstrings
+
+The first pass missed something a reader looks for before anything else — the
+module docstring. It is a string literal, so the masker blanked it and it never
+became an item; the file's own description was the one piece of its structure
+invisible to the summary.
+
+It is a `doc` item now, for the module and for each class. The rule is Python's
+own rather than a guess from prose: **a docstring is a string literal that is the
+first statement of a module or class body.** That test belongs in the summarizer,
+not the masker, and the reason is the same one that made the two masker rules
+work: the masker scans bytes without knowing whether it is inside a bracket, so a
+dict value and a docstring are indistinguishable there. The summarizer knows where
+logical lines begin, so a literal at a statement position *is* the statement.
+
+Measured on the same 2,762 files: **3,420 `doc` items, zero false positives.**
+Each is preceded by nothing but trivia (2,309), a class header (926), a
+`from __future__` import (1 — the one statement Python allows ahead of a module
+docstring), or a class header continued over several lines (1). None is preceded
+by code.
+
+Two things the implementation had to get right, and one bug the corpus found:
+
+- **The label is the summary line, not the literal.** A 40-line docstring would
+  otherwise put 40 lines into every `-o labels` record.
+- **The span covers the whole docstring**, so `-x` returns the literal itself and
+  not a fragment.
+- **Bug: the block scanner treated a literal as invisible.** A class whose body is
+  *only* a docstring got no body at all, so its docstring was not reported and the
+  class's span ended on its header line. A literal is content, whether it is the
+  first statement of a body or the `return """…"""` of a method — so it now both
+  starts the block and extends it to its closing line.
+- **Bug: the literal prefix leaked into the label.** `r"""Raw."""` labelled itself
+  `r"""Raw.` until the prefix was stripped with the quotes.
+
+The comparison metrics are unchanged (3.66 / 0.83 / 0.78 / 1.00): `doc` is not a
+kind the fallback's `section` items are a fair comparison for, exactly as
+`method` and `import` are not, so the harness excludes it the way §4 says to.
+
+
+### What this cost, and what it says about Rust
+
+The summarizer is ~700 lines including its comments, and 32 integration tests
+plus 8 masking unit tests. Two of the three "decisions the fixtures forced" above
+are masking rules, not grammar rules: Python's declaration syntax is trivial
+(`def`, `class`, `import`, `NAME =`), and everything hard about it is deciding
+what *is not* code. That ratio is the argument for the shell summarizer being
+ranked above Rust in §5 despite lower read share — heredoc semantics are the
+same class of problem, and getting them wrong blanks or invents structure
+silently.
+
+For Rust, the corresponding trap is `r#"…"#` with a variable number of hashes
+plus lifetimes vs char literals (`'a`), and neither has an analogue in Python.
+So this phase de-risks the harness, not the Rust masking.

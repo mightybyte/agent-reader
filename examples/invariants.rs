@@ -71,7 +71,25 @@ fn check(
             out.push(format!("{}: span starts on a different line than first_line", item.label));
         }
         if !item.span.is_empty() && item.span.end < source.line_end(item.last_line) {
-            out.push(format!("{}: span ends before its last content line", item.label));
+            // JSON is the one format whose items are not line-shaped: a JSONL
+            // record's fields, and the keys of a minified object, share a line by
+            // construction. Only the last item on such a line can reach the
+            // line's end, so the requirement becomes the group's — the items on
+            // that line must between them cover it. `tests/properties.rs` P2
+            // records the same exception; this is the check on real files.
+            // Another item on the same line, compared by position rather than
+            // identity: `items` is borrowed immutably here, and two items on one
+            // line are distinct by construction (labels and spans both differ).
+            let shared_line = summary.format == "json"
+                && summary.items.iter().any(|other| {
+                    other.span != item.span
+                        && other.first_line <= item.last_line
+                        && item.last_line <= other.last_line
+                });
+            let capped = capped_items(summary).is_some();
+            if !shared_line || !line_is_covered(summary, source, item.last_line, capped) {
+                out.push(format!("{}: span ends before its last content line", item.label));
+            }
         }
         if item.label.trim().is_empty() || item.label.contains('\n') || item.label.contains('\t') {
             out.push(format!("{:?}: label is empty, multi-line or contains a tab", item.label));
@@ -117,6 +135,65 @@ fn check(
         prev_end = prev_end.max(end);
     }
     out
+}
+
+
+/// Do the items together cover `line` from its first content byte to its last?
+///
+/// The relaxation the JSON check makes: several items may share one line, and in
+/// that case no single span can reach the line's end. What must still hold is
+/// that the line is fully claimed, so a consumer slicing the items gets the
+/// record whole and no byte falls between two items.
+/// When the item list was capped, the file's own line can never be fully
+/// claimed: the items past the cap were deliberately not emitted. So the
+/// requirement then stops at the last item that *was* emitted on that line, and
+/// the cap is reported once by the caller rather than as N span violations.
+fn capped_items(summary: &agent_reader::Summary) -> Option<(usize, usize)> {
+    let shown: usize = summary.metadata.get("keys_shown")?.parse().ok()?;
+    let total: usize = summary.metadata.get("top_level_keys")?.parse().ok()?;
+    (shown < total).then_some((shown, total))
+}
+
+fn line_is_covered(
+    summary: &agent_reader::Summary,
+    source: &Source,
+    line: usize,
+    capped: bool,
+) -> bool {
+    let line_span = source.span_of_lines(line, line);
+    let mut covered: Vec<(usize, usize)> = summary
+        .items
+        .iter()
+        .filter(|i| i.first_line <= line && line <= i.last_line)
+        .map(|i| (i.span.start.max(line_span.start), i.span.end.min(line_span.end)))
+        .filter(|(a, b)| a < b)
+        .collect();
+    if covered.is_empty() {
+        return false;
+    }
+    covered.sort_unstable();
+    let mut at = covered[0].0;
+    let mut end = covered[0].1;
+    for (s, e) in covered.into_iter().skip(1) {
+        if s > end {
+            break;
+        }
+        end = end.max(e);
+    }
+    at = at.min(line_span.start);
+    let want_end = if capped {
+        // The last emitted item's end, not the line's: see `capped_items`.
+        summary
+            .items
+            .iter()
+            .filter(|i| i.first_line <= line && line <= i.last_line)
+            .map(|i| i.span.end.min(line_span.end))
+            .max()
+            .unwrap_or(line_span.end)
+    } else {
+        line_span.end
+    };
+    at == line_span.start && end >= want_end
 }
 
 fn expand(root: &Path) -> Vec<PathBuf> {

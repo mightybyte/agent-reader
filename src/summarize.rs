@@ -3,7 +3,9 @@
 use std::path::Path;
 
 use crate::item::ItemKind;
-use crate::lang::{ci, gha, haskell, javascript, markdown, shell, text};
+use crate::lang::{
+    ci, diff, gha, haskell, javascript, json, markdown, python, rust, shell, text,
+};
 use crate::source::Source;
 use crate::Summary;
 
@@ -120,8 +122,12 @@ pub fn all() -> Vec<Box<dyn Summarize>> {
         Box::new(haskell::Haskell),
         Box::new(gha::GithubActions),
         Box::new(ci::CiLog),
+        Box::new(diff::Diff),
         Box::new(javascript::JavaScript),
+        Box::new(python::Python),
+        Box::new(rust::Rust),
         Box::new(markdown::Markdown),
+        Box::new(json::Json),
         Box::new(shell::Shell),
         Box::new(text::Text),
     ]
@@ -171,7 +177,20 @@ fn detect_by_exact_path(path: &Path) -> Option<Box<dyn Summarize>> {
         "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts" => {
             Some(Box::new(javascript::JavaScript))
         }
+        // `.diff` and `.patch` are unambiguous: the extension is only ever used
+        // for a unified diff, and a review file is generated per-review so its
+        // name is the only signal a caller gave. Content sniffing below covers
+        // the extension-less case (a `.mbox`, a `git format-patch` output saved
+        // without a suffix).
+        "diff" | "patch" => Some(Box::new(diff::Diff)),
+        "py" | "pyi" | "pyw" => Some(Box::new(python::Python)),
+        "rs" => Some(Box::new(rust::Rust)),
         "gha" => Some(Box::new(gha::GithubActions)),
+        // `.json` claims the file whatever its content, and `jsonl`/`ndjson`
+        // name their shape outright. A `.json` that does not parse is exactly
+        // the case `metadata.valid_json` exists for: it is reported as a file
+        // with a syntax error, never as a file we declined to read.
+        "json" | "jsonl" | "ndjson" => Some(Box::new(json::Json)),
         // Shell scripts. `.sh`/`.bash`/`.zsh` are unambiguous; an extensionless
         // script is decided by its shebang, which is what `detect_by_content`
         // reads (see `shell::looks_like_shell`).
@@ -191,6 +210,12 @@ pub fn detect_by_path(path: &Path) -> Option<Box<dyn Summarize>> {
         "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts" => {
             Some(Box::new(javascript::JavaScript))
         }
+        // Recognised by extension so the walker descends into a review
+        // directory; `detect` still sniffs content first, so a `.patch` that is
+        // really something else is not forced through this summarizer.
+        "diff" | "patch" => Some(Box::new(diff::Diff)),
+        "py" | "pyi" | "pyw" => Some(Box::new(python::Python)),
+        "rs" => Some(Box::new(rust::Rust)),
         // `.log`/`.txt` need a content check before we know *which* log
         // summarizer applies: a GitHub Actions run log and a single job's raw
         // step output are different documents, distinguished by content not
@@ -198,6 +223,9 @@ pub fn detect_by_path(path: &Path) -> Option<Box<dyn Summarize>> {
         // finds these files; `detect` sniffs content first (see
         // `detect_by_content`), and `detect_by_path` is only the walk filter.
         "log" | "out" | "txt" => Some(Box::new(ci::CiLog)),
+        // Listed here as well as in `detect_by_exact_path` so a directory walk
+        // keeps `.json` files instead of dropping them for having no summarizer.
+        "json" | "jsonl" | "ndjson" => Some(Box::new(json::Json)),
         "gha" => Some(Box::new(gha::GithubActions)),
         "sh" | "bash" | "zsh" | "ksh" | "ash" | "bats" => Some(Box::new(shell::Shell)),
         _ => None,
@@ -294,11 +322,28 @@ pub fn detect_by_content(source: &Source) -> Option<Box<dyn Summarize>> {
     }
 
     // A shell shebang, which is how an extensionless script (`bin/deploy`, a
-    // `run` in `scripts/`) is recognised. Checked before Markdown because the
-    // Markdown heuristic already rejects `#!`, and before the log heuristics
-    // because a script that emits `##[group]` in its output is still a script.
+    // `run` in `scripts/`) is recognised. First, because it is the least
+    // ambiguous signal in any file: nothing else that reaches here can open with
+    // `#!`, and a script that emits `##[group]` or `--- ` in its own output is
+    // still a script, so the log and diff heuristics must not claim it.
     if shell::looks_like_shell(head) {
         return Some(Box::new(shell::Shell));
+    }
+
+    // A diff announces itself structurally, before Markdown: a review file
+    // pasted into a `.txt`, or a `format-patch` output saved as `.mbox`, is a
+    // diff even though its extension says nothing — and `--- ` under a line is
+    // a setext heading to the Markdown rules, which is a misreading.
+    if diff::looks_like_diff(head) {
+        return Some(Box::new(diff::Diff));
+    }
+
+    // An extension-less or misnamed JSON file, decided by a real parse rather
+    // than a guess. Checked before Markdown because a JSON document full of `#`
+    // would otherwise be claimed as a document of headings, and checked after
+    // the log rules because a log is the commoner thing to find unnamed.
+    if json::looks_like_json(source) {
+        return Some(Box::new(json::Json));
     }
 
     if looks_like_markdown(head) {

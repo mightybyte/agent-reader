@@ -214,7 +214,7 @@ enum LineKind {
 
 impl Scanner {
     fn new(source: &Source, mask: &Mask) -> Scanner {
-        let mut comments = mask.comments().to_vec();
+        let mut comments: Vec<Span> = mask.comments().iter().map(|c| c.span).collect();
         comments.sort();
         let mut heredocs = mask.heredocs().to_vec();
         heredocs.sort();

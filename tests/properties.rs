@@ -98,6 +98,42 @@ fn p1b_repeat_spans_are_in_range_and_disjoint_from_the_primary() {
 
 // ------------------------------------------------------------- P2  lines
 
+/// Do the items together cover `line` — from the first byte of its content to
+/// the last?
+///
+/// The relaxation P2 makes for `json`: a JSONL record's fields, and the keys of a
+/// minified object, share one line by construction, so no *single* item's span
+/// can reach that line's end. What must still hold is that the line is fully
+/// claimed by the items on it, so a consumer slicing them gets the record whole
+/// and no bytes fall between two items.
+fn items_cover_line(
+    summary: &agent_reader::Summary,
+    source: &agent_reader::Source,
+    line: usize,
+) -> bool {
+    let line_span = source.span_of_lines(line, line);
+    let mut covered: Vec<(usize, usize)> = summary
+        .items
+        .iter()
+        .filter(|i| i.first_line <= line && line <= i.last_line)
+        .map(|i| (i.span.start.max(line_span.start), i.span.end.min(line_span.end)))
+        .filter(|(a, b)| a < b)
+        .collect();
+    if covered.is_empty() {
+        return false;
+    }
+    covered.sort_unstable();
+    let (mut at, mut end) = covered[0];
+    for (s, e) in covered.into_iter().skip(1) {
+        if s > end {
+            break;
+        }
+        end = end.max(e);
+        at = at.min(s);
+    }
+    at == line_span.start && end >= line_span.end
+}
+
 /// **P2 — Line numbers are derived from the spans, consistently.**
 ///
 /// `first_line`/`last_line` are 1-based and inclusive, they must lie inside the
@@ -139,13 +175,30 @@ fn p2_line_numbers_agree_with_byte_spans() {
                 item.label
             );
             let last_content_line_end = source.line_end(item.last_line);
-            assert!(
-                item.span.end >= last_content_line_end,
-                "{name}: {} span {:?} stops before the end of its last content \
-                 line {last_content_line_end}",
-                item.label,
-                item.span
-            );
+            // JSON is the one format whose items are not line-shaped. A JSONL
+            // record's fields share a line by construction, and so do the keys
+            // of a minified object, so only the *last* item on such a line can
+            // reach the line's end — no set of disjoint spans could each cover
+            // it. The requirement becomes the group's: items sharing a line must
+            // together cover it. See the helper for the exact check.
+            if item.span.end < last_content_line_end && summary.format == "json" {
+                assert!(
+                    items_cover_line(&summary, &source, item.last_line),
+                    "{name}: {} span {:?} stops before the end of its last \
+                     content line {last_content_line_end}, and the items sharing \
+                     that line do not cover it either",
+                    item.label,
+                    item.span
+                );
+            } else {
+                assert!(
+                    item.span.end >= last_content_line_end,
+                    "{name}: {} span {:?} stops before the end of its last content \
+                     line {last_content_line_end}",
+                    item.label,
+                    item.span
+                );
+            }
             // The extension may not run past the following blank lines.
             assert!(
                 source.lines_of(item.span).1 <= item.last_line + 1
