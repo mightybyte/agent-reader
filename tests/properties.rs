@@ -594,15 +594,22 @@ fn p8_extraction_returns_the_span_bytes() {
 ///
 /// # Known defect
 ///
-/// **Fails for the two Actions formats (`gha`, `gha-job`).** Neither
-/// summarizer consults `SummaryOptions::kinds`: `GithubActions::summarize`
-/// never calls `wants_kind`, and `summarize_job_log` takes its options as
-/// `_opts` and ignores them entirely. `agr -k error run.log` therefore prints
-/// every job, step, failure and warning, exactly as if the flag were absent —
-/// a silent no-op rather than the loud error every other format would give.
-/// Ignored so the documented behaviour can be asserted the moment it is fixed;
-/// run with `cargo test -- --ignored` to see the current failures.
-#[ignore = "defect: -k is a silent no-op for gha and gha-job"]
+/// **Fails for `markdown`.** The two Actions formats (`gha`, `gha-job`) used
+/// to fail this too — neither consulted `SummaryOptions::kinds`, so `-k error`
+/// on a run log printed every job, step and warning as if the flag were absent
+/// — and both are fixed. What remains is Markdown, and it is a different kind
+/// of defect: `Markdown::summarize` level-filters to the top-level outline when
+/// `kinds` does not name `heading`, so `-k heading` *widens* the result (1 item
+/// to 5 on `markdown/Guide.md`) where every other format narrows. The invariant
+/// this test encodes is that a kind filter is a faithful subsequence of the
+/// unfiltered summary, and `-k heading` breaks it by returning more than the
+/// default did.
+///
+/// Left ignored rather than papered over: making it pass means either emitting
+/// every heading by default (a visible change to what `agr README.md` prints)
+/// or dropping the outline, and that is a product decision, not a bug fix.
+/// Run with `cargo test -- --ignored` to see the current failure.
+#[ignore = "defect: markdown -k heading widens instead of narrowing (outline default)"]
 #[test]
 fn p9_kind_filter_is_a_faithful_subsequence() {
     use agent_reader::summarize::SummaryOptions;
@@ -828,7 +835,6 @@ fn p12_reported_format_matches_the_summarizer_that_ran() {
 /// "gha-job"` for a single job's log, but `summarize::all()` registers only one
 /// summarizer under the name `gha`. `agr -t gha-job job-log.log` exits 2 with
 /// "unknown format", and `by_name("gha-job")` returns `None`.
-#[ignore = "defect: gha-job is reported as a format but is not registered"]
 #[test]
 fn p12a_every_reported_format_can_be_forced() {
     let mut seen: Vec<String> = Vec::new();
