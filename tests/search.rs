@@ -467,39 +467,6 @@ const ACCOUNTING_PATTERNS: &[&str] = &[
     "^", "$", "x*", "a?", ".*", "\\b", "\\bfn",
 ];
 
-/// Ask `rg` how many times `pattern` matches `path`, counted over raw bytes.
-///
-/// `--multiline` is what makes this comparable: `rg`'s default mode is
-/// line-oriented, so it does not count a newline as part of a `\s` match and its
-/// totals differ from any byte-oriented counter. `--text` stops it refusing
-/// invalid UTF-8. `-e … --` stops a pattern that begins with `-` being read as
-/// a flag.
-///
-/// Returns `None` when `rg` is unavailable, so the suite still runs on a machine
-/// without it (the internal partition test covers the same ground without an
-/// external oracle).
-fn rg_count_matches(path: &std::path::Path, pattern: &str) -> Option<usize> {
-    let out = std::process::Command::new("rg")
-        .args([
-            "--count-matches",
-            "--no-filename",
-            "--multiline",
-            "--text",
-            "-e",
-            pattern,
-            "--",
-        ])
-        .arg(path)
-        .output()
-        .ok()?;
-    // 0 = matched, 1 = no match, anything else = rg could not run.
-    if !matches!(out.status.code(), Some(0) | Some(1)) {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    Some(text.trim().parse::<usize>().unwrap_or(0))
-}
-
 /// **The property: the per-item counts sum to the file's total count.**
 ///
 /// Checked against `rg --count-matches` over every fixture and every pattern in
@@ -540,7 +507,7 @@ fn sum_of_num_matches_equals_the_rg_total() {
                 .map(|i| i["num_matches"].as_u64().unwrap_or(0))
                 .sum();
 
-            let Some(rg) = rg_count_matches(&path, pattern) else {
+            let Some(rg) = common::rg_count_matches(&path, pattern) else {
                 continue;
             };
             rg_available = true;

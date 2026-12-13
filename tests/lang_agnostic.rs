@@ -125,14 +125,18 @@ fn every_supported_extension_forces_a_registered_format() {
 ///
 /// `rg` is a dev dependency on the machines this suite runs on; if it is
 /// missing the test is skipped rather than failing.
+///
+/// "Missing" and "found nothing" must not be confused. `rg` exits 1 when a
+/// pattern simply does not occur, which legitimately means a count of 0; any
+/// other failure (no `rg` on `PATH`, an unreadable file, a rejected pattern)
+/// means the oracle could not speak and must be skipped, not read as 0.
 #[test]
 fn search_match_counts_match_ripgrep() {
-    use std::process::Command;
-
     // Pick a few patterns that will match in most source files.
     let patterns = ["fn", "struct", "def", "class", "function", "return", "test"];
 
     let mut checked = 0usize;
+    let mut rg_available = false;
     for fixture in all_fixtures() {
         // Binary fixtures would confuse rg; skip non-text.
         let bytes = fixture_bytes(&fixture);
@@ -151,19 +155,11 @@ fn search_match_counts_match_ripgrep() {
             };
             let agr_count = re.find_iter(source.raw_bytes()).count();
 
-            // Compute the rg match count.
-            let rg_out = Command::new("rg")
-                .args(["--count-matches", pat])
-                .arg(common::fixture(&fixture))
-                .output();
-            let rg_count = match rg_out {
-                Ok(out) if out.status.success() => {
-                    let text = String::from_utf8_lossy(&out.stdout);
-                    text.trim().parse::<usize>().unwrap_or(0)
-                }
-                // rg exits 1 when no matches: count is 0.
-                _ => 0,
+            // Compute the rg match count, or skip when the oracle is silent.
+            let Some(rg_count) = common::rg_count_matches(&common::fixture(&fixture), pat) else {
+                continue;
             };
+            rg_available = true;
 
             assert_eq!(
                 agr_count, rg_count,
@@ -172,6 +168,13 @@ fn search_match_counts_match_ripgrep() {
             checked += 1;
         }
     }
-    // Guard against the test silently checking nothing.
-    assert!(checked > 0, "no search comparisons were made");
+
+    if !rg_available {
+        eprintln!("note: rg unavailable, so the ripgrep comparison was skipped");
+    } else {
+        // Guard against the test silently checking nothing. With `rg` present
+        // but a corpus that yields no comparable pattern, something is wrong
+        // with the fixtures or the patterns, not with ripgrep.
+        assert!(checked > 0, "rg was available but no comparisons were made");
+    }
 }

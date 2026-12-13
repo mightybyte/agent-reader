@@ -138,3 +138,47 @@ pub fn listable_kinds() -> Vec<String> {
         .map(|k| k.as_str().to_owned())
         .collect()
 }
+
+/// Ask `rg` how many times `pattern` matches `path`, counted over raw bytes.
+///
+/// `None` means `rg` could not answer — it is not installed, or it failed for a
+/// reason that says nothing about the pattern. Callers **skip** on `None` and
+/// never read it as a count of zero. Conflating the two is how the ripgrep
+/// comparison came to fail on CI runners, which do not ship `rg`: the count was
+/// 0 for every pattern, so every fixture with a match looked like a mismatch.
+///
+/// Exit status 0 (matched) and 1 (no match, hence a genuine 0) are the only
+/// answers. `--text` stops `rg` refusing input it considers binary, and
+/// `-e … --` stops a pattern beginning with `-` being read as a flag.
+///
+/// `--multiline` is what makes the count comparable to a byte-oriented counter:
+/// `rg`'s default mode is line-oriented, so it does not count a newline as part
+/// of a `\s` match and its totals differ.
+///
+/// This lives here, once, because `tests/search.rs` and `tests/lang_agnostic.rs`
+/// each had their own copy and only one of them got the distinction right.
+pub fn rg_count_matches(path: &Path, pattern: &str) -> Option<usize> {
+    let out = std::process::Command::new("rg")
+        .args([
+            "--count-matches",
+            "--no-filename",
+            "--multiline",
+            "--text",
+            "-e",
+            pattern,
+            "--",
+        ])
+        .arg(path)
+        .output()
+        .ok()?;
+    if !matches!(out.status.code(), Some(0) | Some(1)) {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let text = text.trim();
+    // Exit 1 prints nothing at all; only a match produces a count to parse.
+    if text.is_empty() {
+        return Some(0);
+    }
+    text.parse::<usize>().ok()
+}
