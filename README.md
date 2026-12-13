@@ -51,8 +51,10 @@ ci.log (ci-log) 545210 lines, 5 items
 | `gha-job` | content: `##[group]` steps + Actions framing, no run header | failed steps, errors, warnings, failures |
 | `ci-log` | `.log`, `.out`, `.txt`, content | errors, warnings, test failures, sections, notes |
 | `javascript` | `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts` | interfaces, type aliases, enums, classes and their methods, functions, module-level `const`/`let`/`var`, namespaces, ambient `declare` blocks, `export` re-exports, the import block |
+| `python` | `.py`, `.pyi`, `.pyw` | the module and class docstrings, functions (`def` and `async def`), classes and their methods, module-level `CONSTANT =`, the import block, the `if __name__ == "__main__":` guard |
 | `rust` | `.rs` | `use` (grouped), `mod`, `struct`, `enum`, `trait`, `impl` with the trait/type in the label, `fn`, `type`, `const`, `static`, `macro_rules!`, with attributes and doc comments folded into the item they annotate and `fn`s nested under their `impl` |
 | `markdown` | `.md`, `.markdown`, `.mdx`, content | headings |
+| `diff` | `.diff`, `.patch`, content | files, hunks, renames, mode changes, binary files |
 
 Detection is extension first, then content sniffing, so extension-less logs and
 misnamed files still work.
@@ -119,6 +121,81 @@ format, not just the Actions ones — a flag that some summarizers silently
 ignore is worse than no flag.
 
 `SummaryOptions::failures_only` is the library equivalent.
+
+## Diffs and patches
+
+A code review is a diff, and a diff is the one format here that is already
+structured — so this is pattern matching, not scanning. One `file` item per
+`diff --git` (or bare `---`/`+++` pair) labelled with the **path**, one `hunk`
+item per `@@` block labelled with the **function context**, and rename, mode and
+binary headers as items of their own.
+
+```
+$ agr review-729db8e..949aea4.diff
+review-729db8e..949aea4.diff (diff) 1496 lines, 51 items
+  added=265  binary=0  files=10  hunks=40  mode_changes=1  removed=122  renames=0
+  [40 hunk, 10 file, 1 mode]
+
+-- file
+   21-46  pureclaw.cabal
+-- hunk
+   25-46  library
+-- file
+   47-94  src/PureClaw/Harness/ClaudeCode.hs
+-- hunk
+   51-72  mkClaudeCodeHarnessWith deps policy th session windowName _windowIdx mWorkDir ex
+   73-94  adoptValidated deps reg th sessionsDir session mWindowIndex windowName = do
+...
+-- file
+  801-826  test/Frontend/APISpec.hs
+```
+
+`agr -k file review.diff` is the "which files did this review touch" query, and
+the test-touching ones are identifiable from the label alone — four `test/` paths
+in the ten above. The `text` fallback on the same file reports **44.0 lines per
+unnamed section**, labelled with whatever its first line happened to be.
+
+Per-file and per-hunk counts are in `extras`:
+
+```json
+{ "kind": "file", "label": "src/parser.rs", "extras": { "hunks": "2", "added": "7", "removed": "1" } }
+{ "kind": "hunk", "label": "impl Parser {",   "extras": { "at": "45,7", "added": "1", "removed": "1" } }
+```
+
+`at` is the hunk's new-file range in git's notation, because a label is a *name*
+and a name is not an address: `git log -L 45,7:src/parser.rs` needs the range.
+
+`-x src/parser.rs` returns that file's whole diff, headers included, because a
+file item's span covers its section and its hunks nest inside it.
+
+### What a naive implementation gets wrong
+
+The format looks trivial and is not. `src/lang/diff.rs` documents each case;
+the ones that actually bite:
+
+- **`+++`/`---` are headers, not content.** Read as `+`/`-` lines they inflate a
+  hunk's counts by one at each end.
+- **A hunk body can contain anything**, including a line that reads
+  `diff --git a/x b/x` — an added doc line showing someone what a diff looks
+  like. So the body's extent comes from the `@@` header's own counts and never
+  from recognising header-shaped lines.
+- **A hunk's context can contain `@@`.** Only a run of `@` as long as the opening
+  one closes the header, so `@@ -1,3 +1,4 @@ def f(): # @@` labels the hunk
+  `def f(): # @@`.
+- **`\ No newline at end of file` is not content.** It carries no prefix and
+  counts against nothing, but it does belong to the hunk it follows.
+- **Binary and mode-only diffs have no hunks**, and neither do renames — which is
+  why they need items of their own rather than a `file` line with nothing under
+  it. A base85 payload line can begin with `+`, so it is not read as content
+  either.
+
+A **`git format-patch`** file is an email, and its `From:`/`Subject:`/diffstat
+preamble is not itemised: it is prose, and the tool has no vocabulary for "how
+much of an email to summarize". The preamble is simply bytes before the first
+item. Nothing is misparsed — `---` alone is the mail separator and `--- ` with a
+trailing space is a file header — and a `--- a/x` pair quoted inside a commit
+message has to be indented to survive the mail transport, so it is not a header
+either.
 
 ## The item model
 
@@ -528,6 +605,85 @@ own item one level in:
 That is the criterion met, and it is what makes `-k function`, `-x classify` and
 `-n 5` mean something on a Rust file at all.
 
+### Python against the fallback
+
+`cargo run --release --example compare -- -t python <dir>...`. On the 2,762
+Python files in `~/code` (vendored directories excluded):
+
+| corpus | files | items | sections | R | boundary recall | boundary precision | IoU | label quality | junk rate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| py | 2,762 | 31,817 | 116,589 | 3.66 | 0.83 | 0.23 | 0.78 | 1.00 | 0.04 |
+
+Label quality 1.00 against the fallback's ~0.0 is the same result as
+TypeScript's, for the same reason: the fallback labels a region
+`def fold_diacritics(text: str) -> str:` and the summarizer labels it
+`fold_diacritics`. The interesting number here is **boundary recall 0.83 with
+IoU 0.78** — the highest of any language, and predicted in advance.
+`docs/roadmap.md` §3 measured that 87.5% of top-level Python `def`/`class`
+statements already begin a fallback section with no Python-specific code at all,
+because a Python module's top level is a flat sequence of column-0 statements
+with no nesting to collapse. So Python is the case where the fallback's grouping
+is nearly right and only its *naming* is wrong, which is precisely why it was
+chosen as the harness's validation case: if the machinery could not separate a
+real summarizer from the fallback here, it was broken. It can.
+
+**R = 3.66** is the number to read with care. It means the fallback emits about
+three and a half sections per definition — over-segmenting inside bodies while
+starting in the right place — not that it misses definitions. That is the
+"labels and kinds, not grouping" finding stated as a measurement.
+
+Two masking rules, and both were found by a real file rather than by reasoning:
+
+- **A decorator run belongs to the definition that follows it.** `-x
+  SessionConfig` returns text beginning at `@dataclass(frozen=True)`, because a
+  decorated class extracted without its decorator is not a definition that runs.
+- **A column-0 line inside a multi-line string is not a dedent.** A docstring or
+  SQL blob whose text sits at column 0 looks like the end of every enclosing
+  block; before the block scan learned to jump multi-line literals whole,
+  `return """\ndef fake(): pass\n"""` inside a method ejected that method from
+  its class. `tests/fixtures/python/masking.py` is the regression test.
+
+### The docstrings
+
+A Python module's docstring is the file describing itself, so it is the one item
+worth reporting before anything else — and it is also a string literal, which is
+why the masker blanks it and it did not become an item on its own. It is a `doc`
+item now, for the module and for each class:
+
+```
+$ agr -k doc -o labels tests/fixtures/python/service.py
+Service discovery for the agent session transport.  tests/…/service.py:2-13
+Configuration for one session.                      tests/…/service.py:40-43
+```
+
+The detection follows Python's own rule rather than guessing from prose, and the
+rule is **"the first statement of a module or class body is a string literal"**.
+That is the whole distinction between a docstring and the hundreds of other
+strings in a real file, and it is why the check lives in the summarizer rather
+than in the masker: the masker scans bytes without knowing whether it is inside a
+bracket, so a dict value and a docstring look identical there. The summarizer
+knows where logical lines begin, so a literal at a statement position is a
+docstring by construction.
+
+Measured on the 2,762-file corpus: **3,420 `doc` items, zero false positives.**
+Every one is preceded by nothing but trivia (2,309), a class header (926), a
+`from __future__` import (1), or a class header continued over several lines (1).
+None is preceded by code, which is the failure mode that would turn the kind into
+noise.
+
+Two details worth stating because both are easy to get wrong:
+
+- **The label is the summary line, not the literal.** A 40-line docstring would
+  otherwise put 40 lines into every report and every `-o labels` record. The
+  first non-empty line after the opening quotes is the convention every Python
+  codebase already uses.
+- **The prefix is part of the delimiter.** `r"""Raw."""` labelled itself
+  `r"""Raw.` until the prefix characters were stripped along with the quotes.
+
+A bare string *statement* that is not first — a SQL blob assigned to nothing — is
+not a docstring, and neither is a function's docstring: the function is already an
+item, and its documentation is not structure of the module.
+
 ### Real corpora
 
 Beyond unit tests, the summarizers were run against real corpora:
@@ -538,6 +694,9 @@ Beyond unit tests, the summarizers were run against real corpora:
 - **200 real logs**, 541 items: every span starts at a line boundary and every
   reported line number points inside its span.
 - **300 real Markdown files**, 382 items: every heading span contains its marker.
+- **2,762 real Python files**, 31,817 items: zero violations of any span
+  invariant — every span in range, starting on its own line, nested or disjoint
+  from every other, with no whitespace-only gap between items.
 - **19,543 files across `~/code`** through `cargo run --example invariants`:
   zero TypeScript/JavaScript violations (377 remain, all pre-existing Markdown
   defects with empty labels — verified identical on unmodified `main`).
@@ -551,6 +710,12 @@ Beyond unit tests, the summarizers were run against real corpora:
   line it reported. Spans are now clamped to the byte length, widened to cover
   the last line they claim, dropped when they would straddle a sibling, and the
   whitespace gap a drop leaves behind is closed. Before: 906 findings.
+- **19,548 files across `~/code`** after Python landed: **39** remaining
+  violations, all Markdown, all empty labels on `.cmake`/`.config`/`.yml` files
+  that content sniffing claims for Markdown. The count fell from 377 to 39 with
+  nothing to do with Markdown: **338 of those violations were `.py` files being
+  misdetected as Markdown** by the `#`-comment heuristic, and the `python`
+  summarizer now claims them by extension before sniffing runs.
 
 Extraction was verified byte-identical to `sed -n 'A,Bp'` on unicode files, and
 constructor extraction was verified independently: across 5305 real `data`/
@@ -609,6 +774,15 @@ Bugs the Rust corpus runs caught:
   inside its generic header, and reading it as the body ended the span mid
   signature. The terminator scan now counts angles.
 
+Bugs the Python fixtures caught:
+
+- A `def`'s span stopped at the header, so `-x` returned a signature with no
+  body. Item spans now cover the indented block, bounded by the first line at or
+  below the header's own indentation.
+- A multi-line string closing inside a method left its last line outside every
+  item, because the block scan skipped the literal whole. The literal's opening
+  line and its closing line are both content, and the span now covers them.
+
 ## Layout
 
 ```
@@ -621,8 +795,10 @@ src/
   select.rs       selector parsing and byte extraction
   walk.rs         directory walking
   lang/
+    diff.rs       unified diff / patch: files and hunks
     haskell.rs    top-level declarations
     javascript.rs TypeScript / JavaScript declarations
+    python.rs     Python declarations
     rust.rs       Rust items, with fns nested under their impl
     gha.rs        GitHub Actions run / job logs
     ci.rs         build + CI logs

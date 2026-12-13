@@ -58,8 +58,8 @@ impl Mask {
 
     /// Spans of every string literal, in file order.
     ///
-    /// Only the summarizers that record literal spans (JavaScript/TypeScript)
-    /// fill this; Haskell and the no-op mask leave it empty.
+    /// Only the summarizers that record literal spans (JavaScript/TypeScript and
+    /// Python) fill this; Haskell and the no-op mask leave it empty.
     pub fn literals(&self) -> &[Span] {
         &self.literals
     }
@@ -199,6 +199,11 @@ impl Mask {
     pub fn rust(text: &str) -> Mask {
         rust_mask(text)
     }
+
+    /// Mask for Python source.
+    pub fn python(text: &str) -> Mask {
+        python_mask(text)
+    }
 }
 
 fn blank(out: &mut [u8], start: usize, end: usize) {
@@ -223,6 +228,124 @@ pub fn is_symbol_char(c: char) -> bool {
 /// True if `s` is a non-empty run of operator symbols.
 pub fn is_symbol(s: &str) -> bool {
     !s.is_empty() && s.chars().all(is_symbol_char)
+}
+
+// ---- Python masking ----
+
+/// True if `prefix` is one of Python's string-literal prefixes.
+///
+/// `f` and `F` are here because an f-string is still a string literal to a
+/// structural scanner: the substitution inside it is an expression, not a place
+/// a declaration can begin, so masking the whole literal is right — the same
+/// call the JavaScript masker makes for a template literal.
+fn is_string_prefix(prefix: &[u8]) -> bool {
+    !prefix.is_empty() && prefix.len() <= 2 && prefix.iter().all(|b| b"bBrRuUfFtT".contains(b))
+}
+
+/// Mask for Python source.
+///
+/// Three rules, each of which exists because the obvious version is wrong:
+///
+/// * **`#` is a comment only where Python says it is** — outside a string. That
+///   is simpler than shell (`"$#args"` needs a word-start test) because Python
+///   has no unquoted `#`.
+/// * **`"""` and `'''` are one literal, however many lines they span.** A
+///   docstring full of `def example():` lines at column 0 must not become
+///   declarations, which is the whole reason masking exists here.
+/// * **A quote that does not close on its line is not a string.** A stray
+///   apostrophe must not blank the rest of the file, so a single-quoted literal
+///   ends at the newline.
+///
+/// Literal spans are recorded, because the summarizer needs two things the mask
+/// removes: the text of `__main__` in an `if` guard, and the *boundaries* of
+/// multi-line literals — a line inside a string is not a dedent, whatever its
+/// indentation looks like.
+fn python_mask(text: &str) -> Mask {
+    let src = text.as_bytes();
+    let n = src.len();
+    let mut out = src.to_vec();
+    let mut literals: Vec<Span> = Vec::new();
+    let mut i = 0;
+
+    while i < n {
+        match src[i] {
+            b'#' => {
+                let start = i;
+                while i < n && src[i] != b'\n' {
+                    i += 1;
+                }
+                blank(&mut out, start, i);
+            }
+            c if c == b'\'' || c == b'"' => {
+                let end = python_string_end(src, i);
+                if end > i {
+                    blank(&mut out, i, end);
+                    literals.push(Span::new(i, end));
+                }
+                i = end;
+            }
+            c if is_ident_start(c) => {
+                // A run of word characters may be a string prefix: `r'…'`,
+                // `f"…"`, `rb'…'`. Only a prefix, so the identifier must be
+                // immediately followed by the quote — `print(x)` is not one.
+                let start = i;
+                let mut j = i;
+                while j < n && is_ident_byte(src[j]) {
+                    j += 1;
+                }
+                if j < n && (src[j] == b'\'' || src[j] == b'"') && is_string_prefix(&src[start..j])
+                {
+                    let end = python_string_end(src, j);
+                    blank(&mut out, start, end);
+                    literals.push(Span::new(start, end));
+                    i = end;
+                } else {
+                    i = j;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+
+    Mask {
+        masked: String::from_utf8_lossy(&out).into_owned(),
+        pragmas: Vec::new(),
+        literals,
+        comments: Vec::new(),
+    }
+}
+
+/// End offset of the Python string literal whose opening quote is at `open`.
+///
+/// The opening quote run decides the delimiter: three make a literal that may
+/// span lines, one makes a literal that may not. A single-quoted literal that
+/// reaches a newline ends *before* it — the quote was punctuation, not a
+/// literal — so the newline survives and scanning resumes there.
+fn python_string_end(src: &[u8], open: usize) -> usize {
+    let n = src.len();
+    let quote = src[open];
+    let triple = open + 2 < n && src[open + 1] == quote && src[open + 2] == quote;
+    let mut j = if triple { open + 3 } else { open + 1 };
+
+    while j < n {
+        match src[j] {
+            b'\\' => j = (j + 2).min(n),
+            c if c == quote => {
+                if !triple {
+                    return j + 1;
+                }
+                if j + 2 < n && src[j + 1] == quote && src[j + 2] == quote {
+                    return j + 3;
+                }
+                j += 1;
+            }
+            // An unterminated single-quoted literal stops at the newline; a
+            // triple-quoted one is *supposed* to cross them.
+            b'\n' if !triple => return j,
+            _ => j += 1,
+        }
+    }
+    n
 }
 
 /// Find the first occurrence of any target string at bracket depth 0.
@@ -831,6 +954,10 @@ fn is_ident_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80
 }
 
+fn is_ident_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_' || b >= 0x80
+}
+
 fn is_tag_name_start(b: u8) -> bool {
     b.is_ascii_alphabetic() || b == b'_' || b == b'$' || b >= 0x80
 }
@@ -1360,6 +1487,79 @@ mod tests {
         let m = Mask::javascript(src, true);
         assert!(m.masked().contains("useState"), "{}", m.masked());
         assert!(m.masked().contains("const after"), "{}", m.masked());
+    }
+
+    // ---- Python ----
+
+    #[test]
+    fn python_masks_comments_and_strings() {
+        let src = "x = 1  # def fake(): pass\ny = 'class AlsoFake'\nz = 2\n";
+        let m = Mask::python(src);
+        assert!(!m.masked().contains("fake"), "{}", m.masked());
+        assert!(!m.masked().contains("AlsoFake"), "{}", m.masked());
+        assert!(m.masked().contains("z = 2"), "{}", m.masked());
+        assert_eq!(m.masked().len(), src.len(), "masking must preserve length");
+        assert_eq!(m.literals().len(), 1);
+    }
+
+    #[test]
+    fn python_triple_quotes_span_lines() {
+        // The case masking exists for: a docstring holding a column-0 `def`.
+        let src = "def f():\n    \"\"\"Doc.\n\ndef fake(): pass\n\"\"\"\n    return 1\n";
+        let m = Mask::python(src);
+        assert!(!m.masked().contains("fake"), "{}", m.masked());
+        assert!(m.masked().contains("def f"), "{}", m.masked());
+        assert!(m.masked().contains("return 1"), "{}", m.masked());
+        assert_eq!(
+            m.masked().matches('\n').count(),
+            src.matches('\n').count(),
+            "newlines must survive so offsets do not shift"
+        );
+    }
+
+    #[test]
+    fn python_raw_and_prefixed_strings_are_literals() {
+        // A raw string's backslash is literal, so the scan must not treat `\` as
+        // an escape of the closing quote — and `f"…"` is a literal too, even
+        // though its substitution is an expression.
+        let src = "a = r\"C:\\new\\def\"\nb = f\"def {name}(): pass\"\nc = rb'\\x00'\nd = 1\n";
+        let m = Mask::python(src);
+        for leaked in ["def\\", "{name}", "\\x00"] {
+            assert!(
+                !m.masked().contains(leaked),
+                "{leaked} leaked: {}",
+                m.masked()
+            );
+        }
+        assert!(m.masked().contains("d = 1"), "{}", m.masked());
+        assert_eq!(m.literals().len(), 3);
+    }
+
+    #[test]
+    fn python_hash_inside_a_string_is_not_a_comment() {
+        let src = "s = \"value # not a comment\"\nt = 1\n";
+        let m = Mask::python(src);
+        assert!(!m.masked().contains("not a comment"), "{}", m.masked());
+        assert!(m.masked().contains("t = 1"), "{}", m.masked());
+    }
+
+    #[test]
+    fn python_unterminated_single_quote_stops_at_the_newline() {
+        // A stray apostrophe must not blank the rest of the file.
+        let src = "x = 'open\ndef after(): pass\n";
+        let m = Mask::python(src);
+        assert!(m.masked().contains("def after"), "{}", m.masked());
+    }
+
+    #[test]
+    fn python_triple_quoted_literal_records_its_span() {
+        // The summarizer needs the boundaries, not just the blanking: a line
+        // inside a literal is not a dedent.
+        let src = "a = \"\"\"one\ntwo\"\"\"\nb = 1\n";
+        let m = Mask::python(src);
+        assert_eq!(m.literals().len(), 1);
+        let span = m.literals()[0];
+        assert_eq!(&src[span.start..span.end], "\"\"\"one\ntwo\"\"\"");
     }
 
     #[test]

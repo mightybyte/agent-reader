@@ -1,0 +1,55 @@
+This fixture is the hostile shape: every line that a naive parser reads as
+structure is here as *content*, and every header that carries no hunks is here
+too. It doubles as the regression file for the hazards in `src/lang/diff.rs`.
+
+diff --git a/src/a.rs b/src/a.rs
+index 1111111..2222222 100644
+--- a/src/a.rs
++++ b/src/a.rs
+@@ -1,2 +1,6 @@ fn context_with_a_marker() {
+ a
++diff --git a/should-not-exist.rs b/should-not-exist.rs
++@@ -1,1 +1,1 @@
+++++ b/not-a-header-either
++--- a/also-not-a-header
+ b
+diff --git a/src/b.rs b/src/b.rs
+index 3333333..4444444 100644
+--- a/src/b.rs
++++ b/src/b.rs
+@@ -1,1 +1,2 @@
+-old
++new
+diff --git a/src/c.rs b/src/c.rs
+--- a/src/c.rs
++++ b/src/c.rs
+@@ -1,1 +1,1 @@ fn c() {
+-pipe
++|replacement
+\ No newline at end of file
+diff --git a/src/d.rs b/src/d.rs
+--- a/src/d.rs
++++ b/src/d.rs
+@@ -1,1 +1,1 @@ def a_python_function():
+-x
++y
+@@ -9,1 +9,1 @@ class Second:
+-p
++q
+@@ -20 +20 @@
+-r
++s
+diff --git a/bin/blob b/bin/blob
+index 5555555..6666666 100644
+GIT binary patch
+literal 8
+Pc$@cU0000000000000
+Pc$@cU0000000000000
+
+diff --git a/src/e.rs b/src/e.rs
+deleted file mode 100644
+--- a/src/e.rs
++++ /dev/null
+@@ -1,2 +0,0 @@ fn e() {
+-gone
+-gone too
