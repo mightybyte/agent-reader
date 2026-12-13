@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::item::ItemKind;
-use crate::lang::{ci, diff, gha, haskell, javascript, markdown, text};
+use crate::lang::{ci, diff, gha, haskell, javascript, markdown, python, text};
 use crate::source::Source;
 use crate::Summary;
 
@@ -122,6 +122,7 @@ pub fn all() -> Vec<Box<dyn Summarize>> {
         Box::new(ci::CiLog),
         Box::new(diff::Diff),
         Box::new(javascript::JavaScript),
+        Box::new(python::Python),
         Box::new(markdown::Markdown),
         Box::new(text::Text),
     ]
@@ -177,6 +178,7 @@ fn detect_by_exact_path(path: &Path) -> Option<Box<dyn Summarize>> {
         // the extension-less case (a `.mbox`, a `git format-patch` output saved
         // without a suffix).
         "diff" | "patch" => Some(Box::new(diff::Diff)),
+        "py" | "pyi" | "pyw" => Some(Box::new(python::Python)),
         "gha" => Some(Box::new(gha::GithubActions)),
         _ => None,
     }
@@ -197,6 +199,7 @@ pub fn detect_by_path(path: &Path) -> Option<Box<dyn Summarize>> {
         // directory; `detect` still sniffs content first, so a `.patch` that is
         // really something else is not forced through this summarizer.
         "diff" | "patch" => Some(Box::new(diff::Diff)),
+        "py" | "pyi" | "pyw" => Some(Box::new(python::Python)),
         // `.log`/`.txt` need a content check before we know *which* log
         // summarizer applies: a GitHub Actions run log and a single job's raw
         // step output are different documents, distinguished by content not

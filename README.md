@@ -51,6 +51,7 @@ ci.log (ci-log) 545210 lines, 5 items
 | `gha-job` | content: `##[group]` steps + Actions framing, no run header | failed steps, errors, warnings, failures |
 | `ci-log` | `.log`, `.out`, `.txt`, content | errors, warnings, test failures, sections, notes |
 | `javascript` | `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts` | interfaces, type aliases, enums, classes and their methods, functions, module-level `const`/`let`/`var`, namespaces, ambient `declare` blocks, `export` re-exports, the import block |
+| `python` | `.py`, `.pyi`, `.pyw` | the module and class docstrings, functions (`def` and `async def`), classes and their methods, module-level `CONSTANT =`, the import block, the `if __name__ == "__main__":` guard |
 | `markdown` | `.md`, `.markdown`, `.mdx`, content | headings |
 | `diff` | `.diff`, `.patch`, content | files, hunks, renames, mode changes, binary files |
 
@@ -493,6 +494,85 @@ are all found. The narrower `~/code` sample (267 files, where the `.js` sources
 are hand-written rather than generated) shows IoU 0.79 and R 1.54 — the same
 range as `.ts`.
 
+### Python against the fallback
+
+`cargo run --release --example compare -- -t python <dir>...`. On the 2,762
+Python files in `~/code` (vendored directories excluded):
+
+| corpus | files | items | sections | R | boundary recall | boundary precision | IoU | label quality | junk rate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| py | 2,762 | 31,817 | 116,589 | 3.66 | 0.83 | 0.23 | 0.78 | 1.00 | 0.04 |
+
+Label quality 1.00 against the fallback's ~0.0 is the same result as
+TypeScript's, for the same reason: the fallback labels a region
+`def fold_diacritics(text: str) -> str:` and the summarizer labels it
+`fold_diacritics`. The interesting number here is **boundary recall 0.83 with
+IoU 0.78** — the highest of any language, and predicted in advance.
+`docs/roadmap.md` §3 measured that 87.5% of top-level Python `def`/`class`
+statements already begin a fallback section with no Python-specific code at all,
+because a Python module's top level is a flat sequence of column-0 statements
+with no nesting to collapse. So Python is the case where the fallback's grouping
+is nearly right and only its *naming* is wrong, which is precisely why it was
+chosen as the harness's validation case: if the machinery could not separate a
+real summarizer from the fallback here, it was broken. It can.
+
+**R = 3.66** is the number to read with care. It means the fallback emits about
+three and a half sections per definition — over-segmenting inside bodies while
+starting in the right place — not that it misses definitions. That is the
+"labels and kinds, not grouping" finding stated as a measurement.
+
+Two masking rules, and both were found by a real file rather than by reasoning:
+
+- **A decorator run belongs to the definition that follows it.** `-x
+  SessionConfig` returns text beginning at `@dataclass(frozen=True)`, because a
+  decorated class extracted without its decorator is not a definition that runs.
+- **A column-0 line inside a multi-line string is not a dedent.** A docstring or
+  SQL blob whose text sits at column 0 looks like the end of every enclosing
+  block; before the block scan learned to jump multi-line literals whole,
+  `return """\ndef fake(): pass\n"""` inside a method ejected that method from
+  its class. `tests/fixtures/python/masking.py` is the regression test.
+
+### The docstrings
+
+A Python module's docstring is the file describing itself, so it is the one item
+worth reporting before anything else — and it is also a string literal, which is
+why the masker blanks it and it did not become an item on its own. It is a `doc`
+item now, for the module and for each class:
+
+```
+$ agr -k doc -o labels tests/fixtures/python/service.py
+Service discovery for the agent session transport.  tests/…/service.py:2-13
+Configuration for one session.                      tests/…/service.py:40-43
+```
+
+The detection follows Python's own rule rather than guessing from prose, and the
+rule is **"the first statement of a module or class body is a string literal"**.
+That is the whole distinction between a docstring and the hundreds of other
+strings in a real file, and it is why the check lives in the summarizer rather
+than in the masker: the masker scans bytes without knowing whether it is inside a
+bracket, so a dict value and a docstring look identical there. The summarizer
+knows where logical lines begin, so a literal at a statement position is a
+docstring by construction.
+
+Measured on the 2,762-file corpus: **3,420 `doc` items, zero false positives.**
+Every one is preceded by nothing but trivia (2,309), a class header (926), a
+`from __future__` import (1), or a class header continued over several lines (1).
+None is preceded by code, which is the failure mode that would turn the kind into
+noise.
+
+Two details worth stating because both are easy to get wrong:
+
+- **The label is the summary line, not the literal.** A 40-line docstring would
+  otherwise put 40 lines into every report and every `-o labels` record. The
+  first non-empty line after the opening quotes is the convention every Python
+  codebase already uses.
+- **The prefix is part of the delimiter.** `r"""Raw."""` labelled itself
+  `r"""Raw.` until the prefix characters were stripped along with the quotes.
+
+A bare string *statement* that is not first — a SQL blob assigned to nothing — is
+not a docstring, and neither is a function's docstring: the function is already an
+item, and its documentation is not structure of the module.
+
 ### Real corpora
 
 Beyond unit tests, the summarizers were run against real corpora:
@@ -503,9 +583,18 @@ Beyond unit tests, the summarizers were run against real corpora:
 - **200 real logs**, 541 items: every span starts at a line boundary and every
   reported line number points inside its span.
 - **300 real Markdown files**, 382 items: every heading span contains its marker.
+- **2,762 real Python files**, 31,817 items: zero violations of any span
+  invariant — every span in range, starting on its own line, nested or disjoint
+  from every other, with no whitespace-only gap between items.
 - **19,543 files across `~/code`** through `cargo run --example invariants`:
   zero TypeScript/JavaScript violations (377 remain, all pre-existing Markdown
   defects with empty labels — verified identical on unmodified `main`).
+- **19,548 files across `~/code`** after Python landed: **39** remaining
+  violations, all Markdown, all empty labels on `.cmake`/`.config`/`.yml` files
+  that content sniffing claims for Markdown. The count fell from 377 to 39 with
+  nothing to do with Markdown: **338 of those violations were `.py` files being
+  misdetected as Markdown** by the `#`-comment heuristic, and the `python`
+  summarizer now claims them by extension before sniffing runs.
 
 Extraction was verified byte-identical to `sed -n 'A,Bp'` on unicode files, and
 constructor extraction was verified independently: across 5305 real `data`/
@@ -549,6 +638,15 @@ Bugs the TypeScript corpus runs caught:
 - `-k step` and `-k job` exited 2 for kinds the Actions summarizers emit. Three
   hand-maintained kind lists are now one (`ItemKind::ALL`).
 
+Bugs the Python fixtures caught:
+
+- A `def`'s span stopped at the header, so `-x` returned a signature with no
+  body. Item spans now cover the indented block, bounded by the first line at or
+  below the header's own indentation.
+- A multi-line string closing inside a method left its last line outside every
+  item, because the block scan skipped the literal whole. The literal's opening
+  line and its closing line are both content, and the span now covers them.
+
 ## Layout
 
 ```
@@ -564,6 +662,7 @@ src/
     diff.rs       unified diff / patch: files and hunks
     haskell.rs    top-level declarations
     javascript.rs TypeScript / JavaScript declarations
+    python.rs     Python declarations
     gha.rs        GitHub Actions run / job logs
     ci.rs         build + CI logs
     markdown.rs   heading outline
