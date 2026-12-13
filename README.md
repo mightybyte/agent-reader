@@ -255,6 +255,7 @@ agr [OPTIONS] <PATH>...
   -o, --output <FORMAT>    text | json | labels | offsets  [default: text]
   -k, --kinds <KIND>       Keep only these item kinds (comma separated)
   -n, --max-items <N>      Cap items per file
+  -s, --search <REGEX>     Keep only items whose own bytes match
   -x, --extract <SELECTOR> Print the exact bytes of matching item(s)
       --no-noise           Drop structural items (log sections, imports)
       --no-recursive       Do not descend into subdirectories
@@ -305,6 +306,52 @@ drift. Because a span absorbs the blank lines that follow its content, an
 extraction may carry one trailing newline more than `sed -n` prints; trim it if
 you want the tight form.
 
+## Content search: `-s` / `--search`
+
+`-k` filters on *kind* and `-x re:` filters on *label*. `-s` is the third axis:
+it keeps an item iff the regex matches somewhere inside the item's own bytes —
+the half-open range `[start, end)` the item reports — so it filters on
+**content**.
+
+```
+$ agr -s 'pi \* r' tests/fixtures/haskell/Basic.hs
+tests/fixtures/haskell/Basic.hs (haskell) 49 lines, 1 items
+  language=haskell
+  [1 function]
+
+-- function
+ 35-38  area
+```
+
+The three axes compose, because each is a test on the item and none rewrites
+another's input: `-s` narrows by content, `-k` by kind, `-n` caps what is left.
+Search runs **before** `-n` truncation and before `-x` selection, so
+`-s table -n 2` still finds the tenth item, and `-x` selects from the searched
+set rather than from the whole file.
+
+Two details that are consequences of the item model, not of the flag:
+
+- **A deduplicated item is matched in every region it stands for.** A log item
+  reported `(x14)` has one span and thirteen repeats; a match in any of them
+  keeps the item. Searching only the first span would drop an item whose own
+  report says it occurred fourteen times.
+- **An item's span includes the whitespace that follows its content** (see
+  [spans absorb the whitespace that follows them](#spans-absorb-the-whitespace-that-follows-them)),
+  so `\n\n` and similar patterns match far more items than a reader expects.
+  That is the span's definition.
+
+Matching runs on `regex::bytes` against the original file bytes, so a file with
+invalid UTF-8 is searched rather than skipped, spans stay in the coordinate
+space everything else reports, and `(?-u)` patterns match raw bytes. Syntax is
+the [`regex`](https://docs.rs/regex) crate's; lookaround and backreferences are
+not supported. An empty pattern is rejected (`exit 2`) rather than silently
+matching everything, and a bad pattern fails once at startup, before any file is
+opened.
+
+Zero matching items is a **successful** run (`exit 0`), like `-k` with an
+unmatched kind: `-s` is a filter, not a search that reports absence. Use
+`-o labels` for a grep-shaped answer.
+
 Outputs:
 
 - `text` — the grouped report above.
@@ -324,6 +371,12 @@ Every constructor in a repo's data types:
 
 ```
 agr -k data,newtype --all-files src/ | grep constructors
+```
+
+Which items mention a token:
+
+```
+agr -s '\bdrift:' --all-files src/   # content, not labels
 ```
 
 Jump to the code behind the first error:

@@ -6,6 +6,7 @@ use clap::{Parser, ValueEnum};
 
 use agent_reader::item::{ItemKind, Severity};
 use agent_reader::output::{self, Format};
+use agent_reader::search::Search;
 use agent_reader::select::{self, Selector};
 use agent_reader::summarize::{self, SummaryOptions};
 use agent_reader::walk::{self, WalkOptions};
@@ -38,6 +39,19 @@ struct Cli {
     /// Keep at most N items per file.
     #[arg(short = 'n', long, value_name = "N")]
     max_items: Option<usize>,
+
+    /// Keep only items whose own bytes match this regex.
+    ///
+    /// The pattern is matched against the item's `[start, end)` byte range in
+    /// the file, so it tests content, not the label or the kind: `-k` covers
+    /// kinds and `-x re:` covers labels. A deduplicated item is matched in
+    /// every region it stands for, not just its first.
+    ///
+    /// Uses `regex` crate syntax. Lookaround and backreferences are not
+    /// supported. Like `-k`, this filters rather than searches: zero matching
+    /// items is still a successful run.
+    #[arg(short = 's', long, value_name = "REGEX")]
+    search: Option<String>,
 
     /// Minimum log level for diagnostics: info, warning, or error.
     ///
@@ -142,6 +156,14 @@ fn run() -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
 
+    // Compile the search pattern before any file is opened, so a bad regex
+    // fails the run once (`exit 2`, naming the pattern) instead of after a
+    // directory walk has already produced partial output.
+    let search = match cli.search.as_deref().map(Search::new).transpose() {
+        Ok(s) => s,
+        Err(e) => bail!("{e}"),
+    };
+
     let min_severity = match cli.log_level.as_deref() {
         None => None,
         Some(s) => Some(match s {
@@ -215,6 +237,14 @@ fn run() -> Result<ExitCode> {
         };
 
         let mut summary = summarizer.summarize(&source, &opts);
+
+        // Search runs on the full item set, before `-n` truncation and before
+        // `-x` selection. Doing it after the cap would let `-n 2` hide the only
+        // matching item and still report "no item matches" — the failure mode
+        // the `-x`/`-n` ordering below exists to prevent.
+        if let Some(search) = &search {
+            search.retain(&mut summary, &source);
+        }
 
         if let Some(sel_text) = &cli.extract {
             // Selection must see every filtered item, including ones the
