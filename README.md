@@ -52,6 +52,7 @@ ci.log (ci-log) 545210 lines, 5 items
 | `ci-log` | `.log`, `.out`, `.txt`, content | errors, warnings, test failures, sections, notes |
 | `javascript` | `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts` | interfaces, type aliases, enums, classes and their methods, functions, module-level `const`/`let`/`var`, namespaces, ambient `declare` blocks, `export` re-exports, the import block |
 | `python` | `.py`, `.pyi`, `.pyw` | the module and class docstrings, functions (`def` and `async def`), classes and their methods, module-level `CONSTANT =`, the import block, the `if __name__ == "__main__":` guard |
+| `rust` | `.rs` | `use` (grouped), `mod`, `struct`, `enum`, `trait`, `impl` with the trait/type in the label, `fn`, `type`, `const`, `static`, `macro_rules!`, with attributes and doc comments folded into the item they annotate and `fn`s nested under their `impl` |
 | `markdown` | `.md`, `.markdown`, `.mdx`, content | headings |
 | `diff` | `.diff`, `.patch`, content | files, hunks, renames, mode changes, binary files |
 
@@ -389,6 +390,29 @@ the rest of the module, so a column-0 `export`/`import`/`class`/`function`/
 `interface`/`namespace`/`declare` resynchronises out of it. Blanking real
 structure is a far worse failure than a slightly short span.
 
+Rust needs three of its own, and the third is the one that silently ruins a
+summary:
+
+- **Block comments nest.** `/* a /* b */ c */` is one comment, unlike C. A
+  non-nesting scanner stops at the inner `*/` and reads the rest as code, which
+  in a Rust file is exactly where a doctest lives.
+- **A raw string's hash count decides its terminator.** `r"…"` ends at the next
+  `"`; `r#"…"#` only at `"#`; `br##"…"##` only at `"##`. The count has to be
+  *read*, not assumed — `r"#"` is a raw string containing one hash, so a scanner
+  that sees `r#` and demands `"#` blanks the rest of the file.
+- **`'` is a char literal or a lifetime.** `'a'` is a literal and is blanked;
+  `'a` in `&'a str` is a lifetime and must survive. This is the same trap class
+  as Haskell primes and it is solved the same way: a char literal is *closed*, so
+  look for the quote two bytes on. `&'a str`, `Foo<'_>` and `'outer: loop` have
+  none and stay as code; `'a'`, `'\n'`, `'é'` and `'🙂'` do and are blanked.
+
+A Rust string may legally span lines — SQL, JSON fixtures and a test's expected
+output all do — so a newline never ends one. But an *unterminated* string would
+blank the rest of the module, so the first column-0 declaration keyword is
+remembered and used as the stop point **only if the literal never closes**.
+Making it a stop condition instead of a fallback was a real bug: it truncated
+strings whose content is itself Rust source, which is most of a test file.
+
 ### Layout by column 1
 
 Top-level declarations start at column 1 and run until the next column-1 line
@@ -494,6 +518,93 @@ are all found. The narrower `~/code` sample (267 files, where the `.js` sources
 are hand-written rather than generated) shows IoU 0.79 and R 1.54 — the same
 range as `.ts`.
 
+### Rust against the fallback
+
+The issue's headline number is a detector-free metric: of column-0 lines that
+open a brace block, how often does the summarizer begin an item there? Rust
+scored **32.5%**, against 69–80% for C/C++/Go/Java/TypeScript, because one `impl`
+body is one section starting at `impl Foo {` and nothing until the block ends.
+
+Reproducing that metric on a different corpus does **not** show a gap, and it is
+worth saying so plainly rather than quoting a number that flatters the change. On
+700 real `.rs` files from `~/.cargo/registry`:
+
+| | column-0 openers that begin an item | that begin or are covered by one |
+| --- | ---: | ---: |
+| `rust` | 28.1% | 85.7% |
+| `text` fallback | 27.8% | 100% |
+
+Both detectors agree because the denominator is dominated by lines that are not
+declarations of any language: a bare `{`, a `use a::{` continuation, the tail of a
+multi-line `-> Result<(), Error>` signature, and macro bodies (`bitflags! { … }`,
+`cfg_if! { … }`) which hold tokens rather than items. The issue measured 781
+hand-written files with a different regex; these are 4,000 crate-published ones.
+The two numbers are not comparable, so this README does not claim 32.5% → X.
+
+What *is* measurable is the structure the metric was a proxy for — the
+`impl`-body collapse, isolated. For every `fn` the summarizer reports inside an
+`impl`, does the fallback start a section at that line?
+
+| | n | fallback starts a section at the same line |
+| --- | ---: | ---: |
+| `fn` inside an `impl` | 8,714 | **66.7%** |
+| free `fn` | 5,624 | 41.3% |
+
+A third of methods are invisible to the fallback as region starts. And on the
+§4 harness (`cargo run --release --example compare -- -t rust <dir>`), 3,913
+files:
+
+| corpus | files | items | sections | R | boundary recall | boundary precision | IoU | label quality | junk rate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| rs | 3,913 | 142,233 | 157,262 | 1.11 | 0.39 | 0.36 | 0.49 | 0.91 | 0.04 |
+
+Label quality 0.91 is against the fallback's ~0.0 by construction — it labels a
+region with its first line, which on a Rust file is usually a doc comment. The 9%
+that are not bare names are `impl` labels on purpose: `fmt::Display for Error` is
+what the issue asks for, and `Display` alone would be four indistinguishable items
+in a file that impls it four times. R = 1.11 against the TypeScript 1.67 is
+expected: Rust's top level is denser, so the fallback over-segments less.
+
+The acceptance criterion is a file-level claim, so here it is file-level. On
+`serde_json/src/error.rs` (557 lines) the fallback reports **79 sections** and
+cannot name a single method of the first `impl`:
+
+```
+-- section
+   3-13  use crate::io;
+  15-22  This type represents all possible errors that can occur when serializing or
+  24-25  Alias for a `Result` with the error type `serde_json::Error`.
+  27-28  impl Error {
+  29  / (x3)
+  30-34  Characters in the first line of the input (before the first newline
+-- heading
+  36-37  One-based column number at which the error was detected.
+```
+
+`agr` on the same bytes reports **43 items**, with every method of that `impl` its
+own item one level in:
+
+```
+-- impl
+  27-164  Error
+-- function
+    28-34  line
+    36-46  column
+    48-84  classify
+    86-90  is_io
+    92-96  is_syntax
+    98-105  is_data
+   107-114  is_eof
+   116-163  io_error_kind
+-- enum
+ 166-187  Category
+-- impl
+ 189-230  From<Error> for io::Error
+```
+
+That is the criterion met, and it is what makes `-k function`, `-x classify` and
+`-n 5` mean something on a Rust file at all.
+
 ### Python against the fallback
 
 `cargo run --release --example compare -- -t python <dir>...`. On the 2,762
@@ -589,6 +700,16 @@ Beyond unit tests, the summarizers were run against real corpora:
 - **19,543 files across `~/code`** through `cargo run --example invariants`:
   zero TypeScript/JavaScript violations (377 remain, all pre-existing Markdown
   defects with empty labels — verified identical on unmodified `main`).
+- **3,913 Rust files** from `~/.cargo/registry`, plus `src`, `tests` and two
+  real repositories: **zero** span-invariant violations.
+- **436 hostile and byte-mutated `.rs` inputs**: no panics, no non-zero exits,
+  and **zero** span-invariant violations. Getting there found a real bug rather
+  than fuzz-only noise: the mask is built from the *decoded* text, which is longer
+  than the file whenever the file is not valid UTF-8, so every offset after the
+  first bad byte drifted and a span could exceed the file or stop short of the
+  line it reported. Spans are now clamped to the byte length, widened to cover
+  the last line they claim, dropped when they would straddle a sibling, and the
+  whitespace gap a drop leaves behind is closed. Before: 906 findings.
 - **19,548 files across `~/code`** after Python landed: **39** remaining
   violations, all Markdown, all empty labels on `.cmake`/`.config`/`.yml` files
   that content sniffing claims for Markdown. The count fell from 377 to 39 with
@@ -638,6 +759,21 @@ Bugs the TypeScript corpus runs caught:
 - `-k step` and `-k job` exited 2 for kinds the Actions summarizers emit. Three
   hand-maintained kind lists are now one (`ItemKind::ALL`).
 
+Bugs the Rust corpus runs caught:
+
+- A Rust string may span lines, and cutting one at the newline broke the bracket
+  count for everything after it.
+- `unsafe extern "C" { … }` was scanned as module structure: `unsafe` was
+  consumed as a modifier, so the FFI block's `{` became the "next item" and every
+  `fn` inside it a top-level declaration. Found on
+  `getrandom/src/backends/wasi_p1.rs`.
+- Resynchronising out of an unterminated string on the *first* column-0
+  declaration truncated strings whose content is Rust source — which is most of
+  a test file. The resync point is now used only when the literal never closes.
+- `impl Cast<T, T::Type> for Projection<Client, F, { ID }>` has a brace *group*
+  inside its generic header, and reading it as the body ended the span mid
+  signature. The terminator scan now counts angles.
+
 Bugs the Python fixtures caught:
 
 - A `def`'s span stopped at the header, so `-x` returned a signature with no
@@ -663,6 +799,7 @@ src/
     haskell.rs    top-level declarations
     javascript.rs TypeScript / JavaScript declarations
     python.rs     Python declarations
+    rust.rs       Rust items, with fns nested under their impl
     gha.rs        GitHub Actions run / job logs
     ci.rs         build + CI logs
     markdown.rs   heading outline

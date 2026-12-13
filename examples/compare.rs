@@ -266,6 +266,15 @@ fn comparable_kind(kind: ItemKind) -> bool {
             | ItemKind::Function
             | ItemKind::Variable
             | ItemKind::Namespace
+            // Rust. `impl` and `mod` are containers the fallback does produce a
+            // section for, which is the whole point: the comparison is not
+            // rigged by excluding everything nested.
+            | ItemKind::Struct
+            | ItemKind::Impl
+            | ItemKind::Trait
+            | ItemKind::Mod
+            | ItemKind::MacroRules
+            | ItemKind::Static
     )
 }
 
