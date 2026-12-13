@@ -39,9 +39,9 @@ struct Cli {
     #[arg(short = 'n', long, value_name = "N")]
     max_items: Option<usize>,
 
-    /// Minimum severity for diagnostics: info, warning, or error.
-    #[arg(short = 's', long, value_name = "LEVEL")]
-    min_severity: Option<String>,
+    /// Minimum log level for diagnostics: info, warning, or error.
+    #[arg(short = 'l', long, value_name = "LEVEL")]
+    log_level: Option<String>,
 
     /// Omit structural / low-signal items (log sections, summary notes,
     /// Haskell imports).
@@ -130,13 +130,13 @@ fn run() -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
 
-    let min_severity = match cli.min_severity.as_deref() {
+    let min_severity = match cli.log_level.as_deref() {
         None => None,
         Some(s) => Some(match s {
             "info" => Severity::Info,
             "warning" | "warn" => Severity::Warning,
             "error" => Severity::Error,
-            other => bail!("unknown severity {other:?} (expected info, warning or error)"),
+            other => bail!("unknown log level {other:?} (expected info, warning or error)"),
         }),
     };
 

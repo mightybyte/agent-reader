@@ -32,7 +32,7 @@ src/Servant/API/Verbs.hs (haskell) 225 lines, 47 items
 ```
 
 ```
-$ agr -s error ci.log
+$ agr -l error ci.log
 ci.log (ci-log) 545210 lines, 5 items
   errors=106  warnings=4941  unique_errors=78  log_kind=cabal
   [5 error]
@@ -253,7 +253,7 @@ agr [OPTIONS] <PATH>...
   -t, --type <TYPE>        Force a summarizer instead of detecting
   -o, --output <FORMAT>    text | json | labels | offsets  [default: text]
   -k, --kinds <KIND>       Keep only these item kinds (comma separated)
-  -s, --min-severity <L>   info | warning | error
+  -l, --log-level <L>      info | warning | error
   -n, --max-items <N>      Cap items per file
   -x, --extract <SELECTOR> Print the exact bytes of matching item(s)
       --no-noise           Drop structural items (log sections, imports)
@@ -313,7 +313,7 @@ Outputs:
 Errors only, from a 139 MB log (0.85s):
 
 ```
-agr -s error -n 20 build.log
+agr -l error -n 20 build.log
 ```
 
 Every constructor in a repo's data types:
@@ -325,7 +325,7 @@ agr -k data,newtype --all-files src/ | grep constructors
 Jump to the code behind the first error:
 
 ```
-agr -s error -n 1 build.log -o labels   # -> label<TAB>path:start-end
+agr -l error -n 1 build.log -o labels   # -> label<TAB>path:start-end
 ```
 
 The declarations of one module, no imports:
