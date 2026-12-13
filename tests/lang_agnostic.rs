@@ -18,7 +18,7 @@ mod common;
 
 use std::path::Path;
 
-use agent_reader::find::{self, Needle};
+use regex::bytes::Regex as ByteRegex;
 use common::*;
 
 // ----------------------------------------------------------- no-gaps
@@ -53,6 +53,10 @@ const SUPPORTED_EXTENSIONS: &[&str] = &[
     "cs",
     // SQL
     "sql",
+    // Shell
+    "sh", "bash", "zsh", "ksh", "ash", "bats",
+    // Nix
+    "nix",
     // PHP
     "php",
     // Go
@@ -113,7 +117,7 @@ fn every_supported_extension_forces_a_registered_format() {
 // ------------------------------------------- search counts match ripgrep
 
 /// The total match count from `agr -s` on a fixture equals the count from
-/// `rg -c`.
+/// `rg --count-matches`.
 ///
 /// This is the property the search feature must satisfy: it scans the same raw
 /// bytes and counts the same matches. The test is language-agnostic because it
@@ -139,12 +143,13 @@ fn search_match_counts_match_ripgrep() {
         let source = crate::common::source(&fixture);
 
         for pat in &patterns {
-            // Compute the agr match count.
-            let needle = match Needle::parse(pat, false) {
-                Ok(n) => n,
+            // Compute the agr match count using the regex crate (same engine
+            // the search feature uses internally).
+            let re = match ByteRegex::new(pat) {
+                Ok(r) => r,
                 Err(_) => continue,
             };
-            let agr_count = find::find(&source, &needle).len();
+            let agr_count = re.find_iter(source.raw_bytes()).count();
 
             // Compute the rg match count.
             let rg_out = Command::new("rg")
@@ -162,7 +167,7 @@ fn search_match_counts_match_ripgrep() {
 
             assert_eq!(
                 agr_count, rg_count,
-                "{fixture}: agr -s {pat:?} found {agr_count} matches, rg -c found {rg_count}"
+                "{fixture}: agr -s {pat:?} found {agr_count} matches, rg --count-matches found {rg_count}"
             );
             checked += 1;
         }

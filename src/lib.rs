@@ -12,14 +12,15 @@
 pub mod item;
 pub mod lang;
 pub mod output;
-pub mod find;
 pub mod scan;
+pub mod search;
 pub mod select;
 pub mod source;
 pub mod summarize;
 pub mod walk;
 
 pub use item::{Item, ItemKind, Severity};
+pub use search::Search;
 pub use source::{Source, Span};
 pub use summarize::{Summarize, SummaryOptions};
 

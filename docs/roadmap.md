@@ -475,6 +475,23 @@ Acceptance: on a script with a heredoc containing braces and `#`, `-k function`
 must return exactly the real functions and nothing invented from the heredoc
 body.
 
+**Done.** Shipped as the `shell` format. The acceptance fixture is
+`tests/fixtures/shell/heredoc.sh`, whose three heredoc bodies hold
+`#!/usr/bin/env python3`, `# not a shell comment`, `def main() {`,
+`payload() { return 1 }` and `[section] { key = "value" }`; `-k function` on it
+returns the four real functions and nothing else, of any kind. The heredoc rules
+were verified against real `bash`, not memory: a bare `EOF` ends a `<<'EOF'`
+body (a `'EOF'` line does not), `<<-` strips leading **tabs** only, and a
+terminator with a trailing space terminates nothing.
+
+Measured on 882 real scripts from `~/code`: summary bytes are **12.0%** of source
+against the fallback's 18.3%, and on the 437 scripts containing a function the
+medians are 0.14 and 0.20. Item count improved 16,200 → 14,047, which is 1.15×
+rather than the ~6× this section's "17 sections for 3 functions" figure suggests
+— that figure counts fallback sections against functions, and an item here can be
+a `case` arm or a 12-line `if` block. Token cost is the measure this section's
+argument rests on, and the summarizer is ahead on it.
+
 ### Phase 6 — JSON / JSONL
 
 **1.1% of reads, 2,067 files.** The 1,782 MB on disk is a red herring: 1,754 MB
@@ -652,6 +669,27 @@ Acceptance: on `flake.nix`, the items are the top-level attributes
 (`description`, `inputs.*`, `outputs`, `packages`, `devShells`), not blank-line
 fragments of their bodies; and `-k attr outputs` extracts the full `outputs`
 value including its nested `let`.
+
+**Status: done.** `src/lang/nix.rs` + `Mask::nix` in `src/scan.rs`.
+
+Two things the measurements changed from the plan above:
+
+- **"Shallowest attribute indent" is the outermost attribute *set*.** Measuring a
+  column would be a second guess on top of the first: two siblings written at
+  different indents (`{ a = 1;\n    b = 2; }`) are siblings either way, and the
+  set boundary is exact. The indent was a proxy for the set.
+- **The body is an expression, not a literal set.** The measured shape is not
+  `outputs = { … };` so much as `{ args }: stdenv.mkDerivation { … }`. Handling
+  only a literal body left **77.3% of 43,257 real `.nix` files with a signature
+  and nothing else**; reporting the first attribute set the body expression
+  produces took that to **3.8%**, with density inside the ≤12.5 budget at 9.1
+  items per 100 lines (median 10.2).
+
+One level of a nested set is flattened (`inputs = { nixpkgs.url = …; }` yields
+`inputs.nixpkgs.url` as well as `inputs`), because both names are in the
+specification. A set reached through a function or a `let` is a produced value
+rather than a deeper path, so its attributes keep their own names —
+`packages.default`, not `outputs.packages.default`.
 
 ### Phase 9+ — the rest, in this order
 

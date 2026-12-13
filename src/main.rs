@@ -5,8 +5,8 @@ use anyhow::{bail, Context, Result};
 use clap::{Parser, ValueEnum};
 
 use agent_reader::item::{ItemKind, Severity};
-use agent_reader::find::{self, Needle};
 use agent_reader::output::{self, Format};
+use agent_reader::search::Search;
 use agent_reader::select::{self, Selector};
 use agent_reader::summarize::{self, SummaryOptions};
 use agent_reader::walk::{self, WalkOptions};
@@ -40,23 +40,43 @@ struct Cli {
     #[arg(short = 'n', long, value_name = "N")]
     max_items: Option<usize>,
 
-    /// Minimum severity for diagnostics: info, warning, or error.
-    #[arg(long = "min-severity", value_name = "LEVEL")]
-    min_severity: Option<String>,
-
-    /// Search file content for a regex and keep only items whose bytes match.
-    /// The pattern is matched against the item's `[start, end)` byte range.
+    /// Keep only items whose own bytes match this regex.
+    ///
+    /// The pattern is matched against the item's `[start, end)` byte range in
+    /// the file, so it tests content, not the label or the kind: `-k` covers
+    /// kinds and `-x re:` covers labels. A deduplicated item is matched in
+    /// every region it stands for, not just its first.
+    ///
+    /// Uses `regex` crate syntax. Lookaround and backreferences are not
+    /// supported. Like `-k`, this filters rather than searches: zero matching
+    /// items is still a successful run.
     #[arg(short = 's', long, value_name = "REGEX")]
     search: Option<String>,
 
+    /// Minimum log level for diagnostics: info, warning, or error.
+    ///
+    /// Meaningful only for log formats (ci-log, gha), the only formats that
+    /// assign severities to their items. For other formats nothing is removed.
+    #[arg(short = 'l', long, value_name = "LEVEL")]
+    #[arg(help_heading = "Log file options ('ci-log' and 'gha' file types)")]
+    log_level: Option<String>,
+
     /// Omit structural / low-signal items (log sections, summary notes,
     /// Haskell imports).
+    ///
+    /// Applies to every format, but what it drops is per format: source
+    /// formats drop imports, ci-log drops sections and notes, text drops
+    /// dividers; json, diff, markdown and gha drop nothing.
     #[arg(long)]
     no_noise: bool,
 
     /// Report only failures and the structure leading to them. For a CI log
     /// this is the job → step → diagnostic path, with no passing steps.
+    ///
+    /// Log formats only (ci-log, gha): they are the only formats that
+    /// produce failures. For other formats everything is kept.
     #[arg(long, alias = "failures")]
+    #[arg(help_heading = "Log file options ('ci-log' and 'gha' file types)")]
     failures_only: bool,
 
     /// Print the exact file bytes for the matching item(s) instead of a
@@ -136,13 +156,21 @@ fn run() -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
 
-    let min_severity = match cli.min_severity.as_deref() {
+    // Compile the search pattern before any file is opened, so a bad regex
+    // fails the run once (`exit 2`, naming the pattern) instead of after a
+    // directory walk has already produced partial output.
+    let search = match cli.search.as_deref().map(Search::new).transpose() {
+        Ok(s) => s,
+        Err(e) => bail!("{e}"),
+    };
+
+    let min_severity = match cli.log_level.as_deref() {
         None => None,
         Some(s) => Some(match s {
             "info" => Severity::Info,
             "warning" | "warn" => Severity::Warning,
             "error" => Severity::Error,
-            other => bail!("unknown severity {other:?} (expected info, warning or error)"),
+            other => bail!("unknown log level {other:?} (expected info, warning or error)"),
         }),
     };
 
@@ -210,34 +238,16 @@ fn run() -> Result<ExitCode> {
 
         let mut summary = summarizer.summarize(&source, &opts);
 
-        // Content search: `-s` keeps only items whose bytes match the needle.
-        // The match count is printed to stderr so a caller can verify it
-        // against an independent tool like ripgrep.
-        if let Some(spec) = &cli.search {
-            let needle = match Needle::parse(spec, false) {
-                Ok(n) => n,
-                Err(e) => {
-                    eprintln!("agr: invalid search needle: {e}");
-                    return Ok(ExitCode::from(2));
-                }
-            };
-            let matches = find::find(&source, &needle);
-            let total_matches = matches.len();
-            // Keep items whose span contains at least one match.
-            summary.items.retain(|item| {
-                matches.iter().any(|m| {
-                    m.span.start >= item.span.start && m.span.end <= item.span.end
-                })
-            });
-            summary.total_items = summary.items.len();
-            eprintln!(
-                "agr: {}: {} match{} in {} item{}",
-                summary.path,
-                total_matches,
-                if total_matches == 1 { "" } else { "es" },
-                summary.items.len(),
-                if summary.items.len() == 1 { "" } else { "s" },
-            );
+        // Search runs on the full item set, before `-n` truncation and before
+        // `-x` selection. Doing it after the cap would let `-n 2` hide the only
+        // matching item and still report "no item matches" — the failure mode
+        // the `-x`/`-n` ordering below exists to prevent.
+        //
+        // `retain` counts each item over its accounting range and keeps the
+        // items that matched, so counting and filtering can never disagree
+        // about which bytes belong to which item.
+        if let Some(search) = &search {
+            search.retain(&mut summary, &source);
         }
 
         if let Some(sel_text) = &cli.extract {

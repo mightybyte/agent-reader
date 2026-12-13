@@ -76,12 +76,25 @@ struct JsonItem<'a> {
     repeats: Vec<JsonSpan>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     extras: &'a std::collections::BTreeMap<String, String>,
+    /// Matches of `--search`'s pattern in this item's accounting range.
+    /// Absent when no `--search` was given, so existing output is unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    num_matches: Option<usize>,
 }
 
 #[derive(Serialize)]
 struct JsonSpan {
     lines: [usize; 2],
     bytes: [usize; 2],
+}
+
+/// `1 match` / `2 matches`, without a plural dependency.
+fn plural(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("{n} {one}")
+    } else {
+        format!("{n} {many}")
+    }
 }
 
 fn is_one(n: &u32) -> bool {
@@ -144,6 +157,7 @@ fn json_item<'a>(item: &'a Item, source: &'a Source) -> JsonItem<'a> {
         occurrences: item.occurrences,
         repeats,
         extras: &item.extras,
+        num_matches: item.num_matches,
     }
 }
 
@@ -210,6 +224,12 @@ pub fn to_text(summary: &Summary) -> String {
         let _ = write!(out, " {indent}{range}  {}", item.label);
         if item.occurrences > 1 {
             let _ = write!(out, "  (x{})", item.occurrences);
+        }
+        // Only shown under `--search`: an item's match count is meaningless
+        // otherwise, and printing `0` on every line of every report would be
+        // noise in the common case.
+        if let Some(n) = item.num_matches {
+            let _ = write!(out, "  [{}]", plural(n, "match", "matches"));
         }
         let mut notes: Vec<String> = Vec::new();
         for key in ["constructors", "code", "file", "log_location", "files"] {

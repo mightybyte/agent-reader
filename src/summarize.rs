@@ -3,7 +3,9 @@
 use std::path::Path;
 
 use crate::item::ItemKind;
-use crate::lang::{c, cpp, csharp, ci, dart, diff, gha, go, haskell, java, javascript, json, kotlin, lua, markdown, php, python, r, ruby, rust, sql, swift, text};
+use crate::lang::{
+    c, cpp, csharp, ci, dart, diff, gha, go, haskell, java, javascript, json, kotlin, lua, markdown, nix, php, python, r, ruby, rust, shell, sql, swift, text,
+};
 use crate::source::Source;
 use crate::Summary;
 
@@ -118,27 +120,29 @@ pub trait Summarize {
 pub fn all() -> Vec<Box<dyn Summarize>> {
     vec![
         Box::new(haskell::Haskell),
-        Box::new(java::Java),
-       Box::new(go::Go),
-       Box::new(php::Php),
-       Box::new(dart::Dart),
-       Box::new(c::C),
-       Box::new(cpp::Cpp),
-       Box::new(csharp::CSharp),
-        Box::new(sql::Sql),
-        Box::new(lua::Lua),
-        Box::new(r::RLang),
-        Box::new(ruby::Ruby),
         Box::new(gha::GithubActions),
-        Box::new(kotlin::Kotlin),
-        Box::new(swift::Swift),
         Box::new(ci::CiLog),
         Box::new(diff::Diff),
         Box::new(javascript::JavaScript),
+        Box::new(nix::Nix),
         Box::new(python::Python),
         Box::new(rust::Rust),
         Box::new(markdown::Markdown),
         Box::new(json::Json),
+        Box::new(shell::Shell),
+        Box::new(java::Java),
+        Box::new(c::C),
+        Box::new(cpp::Cpp),
+        Box::new(csharp::CSharp),
+        Box::new(sql::Sql),
+        Box::new(php::Php),
+        Box::new(go::Go),
+        Box::new(kotlin::Kotlin),
+        Box::new(lua::Lua),
+        Box::new(r::RLang),
+        Box::new(ruby::Ruby),
+        Box::new(swift::Swift),
+        Box::new(dart::Dart),
         Box::new(text::Text),
     ]
 }
@@ -195,25 +199,30 @@ pub fn detect_by_exact_path(path: &Path) -> Option<Box<dyn Summarize>> {
         "diff" | "patch" => Some(Box::new(diff::Diff)),
         "py" | "pyi" | "pyw" => Some(Box::new(python::Python)),
         "rs" => Some(Box::new(rust::Rust)),
-        "java" => Some(Box::new(java::Java)),
-       "go" => Some(Box::new(go::Go)),
-       "php" => Some(Box::new(php::Php)),
-       "dart" => Some(Box::new(dart::Dart)),
-       "c" | "h" => Some(Box::new(c::C)),
-       "cpp" | "cxx" | "cc" | "hpp" | "hxx" | "hh" => Some(Box::new(cpp::Cpp)),
-       "cs" => Some(Box::new(csharp::CSharp)),
-        "sql" => Some(Box::new(sql::Sql)),
-        "lua" => Some(Box::new(lua::Lua)),
-        "r" | "R" => Some(Box::new(r::RLang)),
-        "rb" => Some(Box::new(ruby::Ruby)),
+        "nix" => Some(Box::new(nix::Nix)),
         "gha" => Some(Box::new(gha::GithubActions)),
-       "kt" | "kts" => Some(Box::new(kotlin::Kotlin)),
-       "swift" => Some(Box::new(swift::Swift)),
         // `.json` claims the file whatever its content, and `jsonl`/`ndjson`
         // name their shape outright. A `.json` that does not parse is exactly
         // the case `metadata.valid_json` exists for: it is reported as a file
         // with a syntax error, never as a file we declined to read.
         "json" | "jsonl" | "ndjson" => Some(Box::new(json::Json)),
+        // Shell scripts. `.sh`/`.bash`/`.zsh` are unambiguous; an extensionless
+        // script is decided by its shebang, which is what `detect_by_content`
+        // reads (see `shell::looks_like_shell`).
+        "sh" | "bash" | "zsh" | "ksh" | "ash" | "bats" => Some(Box::new(shell::Shell)),
+        "java" => Some(Box::new(java::Java)),
+        "c" | "h" => Some(Box::new(c::C)),
+        "cpp" | "cxx" | "cc" | "hpp" | "hxx" | "hh" => Some(Box::new(cpp::Cpp)),
+        "cs" => Some(Box::new(csharp::CSharp)),
+        "sql" => Some(Box::new(sql::Sql)),
+        "php" => Some(Box::new(php::Php)),
+        "go" => Some(Box::new(go::Go)),
+        "kt" | "kts" => Some(Box::new(kotlin::Kotlin)),
+        "lua" => Some(Box::new(lua::Lua)),
+        "r" | "R" => Some(Box::new(r::RLang)),
+        "rb" => Some(Box::new(ruby::Ruby)),
+        "swift" => Some(Box::new(swift::Swift)),
+        "dart" => Some(Box::new(dart::Dart)),
         _ => None,
     }
 }
@@ -235,19 +244,6 @@ pub fn detect_by_path(path: &Path) -> Option<Box<dyn Summarize>> {
         "diff" | "patch" => Some(Box::new(diff::Diff)),
         "py" | "pyi" | "pyw" => Some(Box::new(python::Python)),
         "rs" => Some(Box::new(rust::Rust)),
-        "java" => Some(Box::new(java::Java)),
-       "go" => Some(Box::new(go::Go)),
-       "php" => Some(Box::new(php::Php)),
-       "dart" => Some(Box::new(dart::Dart)),
-       "c" | "h" => Some(Box::new(c::C)),
-       "cpp" | "cxx" | "cc" | "hpp" | "hxx" | "hh" => Some(Box::new(cpp::Cpp)),
-       "cs" => Some(Box::new(csharp::CSharp)),
-        "sql" => Some(Box::new(sql::Sql)),
-        "lua" => Some(Box::new(lua::Lua)),
-        "r" | "R" => Some(Box::new(r::RLang)),
-        "rb" => Some(Box::new(ruby::Ruby)),
-       "kt" | "kts" => Some(Box::new(kotlin::Kotlin)),
-       "swift" => Some(Box::new(swift::Swift)),
         // `.log`/`.txt` need a content check before we know *which* log
         // summarizer applies: a GitHub Actions run log and a single job's raw
         // step output are different documents, distinguished by content not
@@ -258,7 +254,22 @@ pub fn detect_by_path(path: &Path) -> Option<Box<dyn Summarize>> {
         // Listed here as well as in `detect_by_exact_path` so a directory walk
         // keeps `.json` files instead of dropping them for having no summarizer.
         "json" | "jsonl" | "ndjson" => Some(Box::new(json::Json)),
+        "nix" => Some(Box::new(nix::Nix)),
         "gha" => Some(Box::new(gha::GithubActions)),
+        "sh" | "bash" | "zsh" | "ksh" | "ash" | "bats" => Some(Box::new(shell::Shell)),
+        "java" => Some(Box::new(java::Java)),
+        "c" | "h" => Some(Box::new(c::C)),
+        "cpp" | "cxx" | "cc" | "hpp" | "hxx" | "hh" => Some(Box::new(cpp::Cpp)),
+        "cs" => Some(Box::new(csharp::CSharp)),
+        "sql" => Some(Box::new(sql::Sql)),
+        "php" => Some(Box::new(php::Php)),
+        "go" => Some(Box::new(go::Go)),
+        "kt" | "kts" => Some(Box::new(kotlin::Kotlin)),
+        "lua" => Some(Box::new(lua::Lua)),
+        "r" | "R" => Some(Box::new(r::RLang)),
+        "rb" => Some(Box::new(ruby::Ruby)),
+        "swift" => Some(Box::new(swift::Swift)),
+        "dart" => Some(Box::new(dart::Dart)),
         _ => None,
     }
 }
@@ -350,6 +361,15 @@ pub fn detect_by_content(source: &Source) -> Option<Box<dyn Summarize>> {
         .count();
     if timestamped >= 3 {
         return Some(Box::new(ci::CiLog));
+    }
+
+    // A shell shebang, which is how an extensionless script (`bin/deploy`, a
+    // `run` in `scripts/`) is recognised. First, because it is the least
+    // ambiguous signal in any file: nothing else that reaches here can open with
+    // `#!`, and a script that emits `##[group]` or `--- ` in its own output is
+    // still a script, so the log and diff heuristics must not claim it.
+    if shell::looks_like_shell(head) {
+        return Some(Box::new(shell::Shell));
     }
 
     // A diff announces itself structurally, before Markdown: a review file

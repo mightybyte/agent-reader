@@ -191,6 +191,7 @@ fn dialect_of(path: &Path) -> Option<String> {
             "js" | "mjs" | "cjs" => "js",
             "jsx" => "jsx",
             "py" | "pyi" | "pyw" => "py",
+            "nix" => "nix",
             other => other,
         }
         .to_owned(),
@@ -266,6 +267,10 @@ fn comparable_kind(kind: ItemKind) -> bool {
             | ItemKind::Function
             | ItemKind::Variable
             | ItemKind::Namespace
+            // Nix. An attribute is the file's structure, and the fallback's
+            // model has a fair shot at finding it as a region, so it is
+            // comparable. (`let` bindings are already `Variable`, above.)
+            | ItemKind::Attr
             // Rust. `impl` and `mod` are containers the fallback does produce a
             // section for, which is the whole point: the comparison is not
             // rigged by excluding everything nested.

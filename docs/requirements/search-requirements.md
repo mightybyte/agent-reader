@@ -418,7 +418,7 @@ item matches" for an item that plainly exists. Verified. If search inherited tha
 `-e X -n 20` would silently hide matches — the worst possible failure for a search tool,
 because the user cannot distinguish "not there" from "not in the first 20 items".
 
-**R8.2 (MUST)** `-k/--kinds`, `-s/--min-severity`, `--failures-only` and `--no-noise` filter
+**R8.2 (MUST)** `-k/--kinds`, `-l/--log-level`, `--failures-only` and `--no-noise` filter
 on the **enclosing item**. A match is kept iff its chain of enclosing items is kept.
 
 Caveat the implementation must be honest about: `--no-noise` and the Markdown heading-level
@@ -672,7 +672,7 @@ Baselines measured for this document (release build, warm cache):
 
 | operation | input | time |
 | --- | --- | --- |
-| `Agent Reader -s error` (summarize) | 162 MB / 2.2 M lines | 1.55 s (402 MB peak RSS) |
+| `Agent Reader -l error` (summarize) | 162 MB / 2.2 M lines | 1.55 s (402 MB peak RSS) |
 | summarize (README claim) | 139 MB / 545 k lines | 0.85 s |
 | `grep -Fc` literal | 162 MB | 0.06 s |
 | `grep -Ec` regex, literal prefix | 162 MB | 0.16 s |
@@ -696,7 +696,7 @@ Measured reference: `grep -E` on this input runs at 770–1000 MB/s, and the `re
 crate's literal prefilter lands in the same band, so 400 MB/s leaves headroom without being
 a rubber stamp.
 
-**R12.3 (MUST)** End-to-end, `Agent Reader -e X -s error big.log` on a 139 MB / 545 k-line log
+**R12.3 (MUST)** End-to-end, `Agent Reader -e X -l error big.log` on a 139 MB / 545 k-line log
 MUST stay under **3 s** and SHOULD stay under **1.5 s** — i.e. the search pass MUST NOT
 cost more than roughly one extra summary pass. The tool's selling point is "0.85 s on a
 139 MB log"; a search that makes the common case 10 s is a regression in the feature's own
