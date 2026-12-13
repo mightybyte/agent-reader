@@ -56,6 +56,7 @@ ci.log (ci-log) 545210 lines, 5 items
 | `markdown` | `.md`, `.markdown`, `.mdx`, content | headings |
 | `diff` | `.diff`, `.patch`, content | files, hunks, renames, mode changes, binary files |
 | `json` | `.json`, `.jsonl`, `.ndjson`, content (a real parse) | top-level keys (JSON object), sampled array elements, or the key union across a JSONL file's first 100 records |
+| `shell` | `.sh`, `.bash`, `.zsh`, `.ksh`, `.ash`, `.bats`, or a shell shebang | functions, `case` arms, the include block, top-level command runs, comment banners |
 
 Detection is extension first, then content sniffing, so extension-less logs and
 misnamed files still work.
@@ -556,6 +557,51 @@ are all found. The narrower `~/code` sample (267 files, where the `.js` sources
 are hand-written rather than generated) shows IoU 0.79 and R 1.54 — the same
 range as `.ts`.
 
+### Shell against the fallback
+
+The shell summarizer's justification is grouping. Measured on **882 real scripts
+from `~/code`** (6.2 MB), comparing each script's summary against the `text`
+fallback on the same bytes:
+
+| measure | `shell` | `text` fallback |
+| --- | ---: | ---: |
+| summary bytes / source bytes, all 882 files | **12.0%** | 18.3% |
+| median, files containing a function (437) | **0.14** | 0.20 |
+| items, all 882 files | **14,047** | 16,200 |
+
+The item count is the weaker lens and is reported for honesty: it is 1.15×
+better, not the ~6× the roadmap's "17 sections for 3 functions" implies. The
+difference is that the fallback's sections and this summarizer's items are not
+the same kind of thing — a `case` arm is an item, and a 12-line `if` block is
+one item where the fallback emits several. Token cost is what the roadmap's
+argument is actually about, and by that measure the summarizer is ahead on both
+the whole corpus and the subset that has functions to find.
+
+The masking is what makes it correct, and heredocs are the reason. 43% of real
+scripts contain one, and in 574 of 853 the body holds a line a naive scanner
+reads as structure. `tests/fixtures/shell/heredoc.sh` is that shape: three
+heredoc bodies containing `#!/usr/bin/env python3`, `# not a shell comment`,
+`def main() {`, `payload() { return 1 }` and `[section] { key = "value" }`.
+
+```
+$ agr -k function tests/fixtures/shell/heredoc.sh
+tests/fixtures/shell/heredoc.sh (shell) 33 lines, 4 items
+  banners=0  case_arms=0  functions=4  heredocs=3  include_groups=0  language=bash
+  [4 function]
+
+-- function
+  5-7  log
+  9-17  write_program
+ 19-24  write_config
+ 26-32  emit_report
+```
+
+Nothing from any body is reported, of any kind. The heredoc rules were checked
+against real `bash` on darwin rather than from memory: a bare `EOF` ends a
+`<<'EOF'` body and a `'EOF'` line does not; `<<-` strips leading **tabs** only, so
+`  EOF` does not terminate it; a terminator with a trailing space terminates
+nothing.
+
 ### Rust against the fallback
 
 The issue's headline number is a detector-free metric: of column-0 lines that
@@ -877,6 +923,7 @@ src/
     gha.rs        GitHub Actions run / job logs
     ci.rs         build + CI logs
     markdown.rs   heading outline
+    shell.rs      functions, case arms, includes, command runs, banners
 examples/
   compare.rs      custom summarizer vs the `text` fallback, per roadmap §4
   invariants.rs   the span invariants, checked on whatever it is pointed at

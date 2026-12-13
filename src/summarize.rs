@@ -3,7 +3,9 @@
 use std::path::Path;
 
 use crate::item::ItemKind;
-use crate::lang::{ci, diff, gha, haskell, javascript, json, markdown, python, rust, text};
+use crate::lang::{
+    ci, diff, gha, haskell, javascript, json, markdown, python, rust, shell, text,
+};
 use crate::source::Source;
 use crate::Summary;
 
@@ -126,6 +128,7 @@ pub fn all() -> Vec<Box<dyn Summarize>> {
         Box::new(rust::Rust),
         Box::new(markdown::Markdown),
         Box::new(json::Json),
+        Box::new(shell::Shell),
         Box::new(text::Text),
     ]
 }
@@ -188,6 +191,10 @@ fn detect_by_exact_path(path: &Path) -> Option<Box<dyn Summarize>> {
         // the case `metadata.valid_json` exists for: it is reported as a file
         // with a syntax error, never as a file we declined to read.
         "json" | "jsonl" | "ndjson" => Some(Box::new(json::Json)),
+        // Shell scripts. `.sh`/`.bash`/`.zsh` are unambiguous; an extensionless
+        // script is decided by its shebang, which is what `detect_by_content`
+        // reads (see `shell::looks_like_shell`).
+        "sh" | "bash" | "zsh" | "ksh" | "ash" | "bats" => Some(Box::new(shell::Shell)),
         _ => None,
     }
 }
@@ -220,6 +227,7 @@ pub fn detect_by_path(path: &Path) -> Option<Box<dyn Summarize>> {
         // keeps `.json` files instead of dropping them for having no summarizer.
         "json" | "jsonl" | "ndjson" => Some(Box::new(json::Json)),
         "gha" => Some(Box::new(gha::GithubActions)),
+        "sh" | "bash" | "zsh" | "ksh" | "ash" | "bats" => Some(Box::new(shell::Shell)),
         _ => None,
     }
 }
@@ -311,6 +319,15 @@ pub fn detect_by_content(source: &Source) -> Option<Box<dyn Summarize>> {
         .count();
     if timestamped >= 3 {
         return Some(Box::new(ci::CiLog));
+    }
+
+    // A shell shebang, which is how an extensionless script (`bin/deploy`, a
+    // `run` in `scripts/`) is recognised. First, because it is the least
+    // ambiguous signal in any file: nothing else that reaches here can open with
+    // `#!`, and a script that emits `##[group]` or `--- ` in its own output is
+    // still a script, so the log and diff heuristics must not claim it.
+    if shell::looks_like_shell(head) {
+        return Some(Box::new(shell::Shell));
     }
 
     // A diff announces itself structurally, before Markdown: a review file

@@ -475,6 +475,23 @@ Acceptance: on a script with a heredoc containing braces and `#`, `-k function`
 must return exactly the real functions and nothing invented from the heredoc
 body.
 
+**Done.** Shipped as the `shell` format. The acceptance fixture is
+`tests/fixtures/shell/heredoc.sh`, whose three heredoc bodies hold
+`#!/usr/bin/env python3`, `# not a shell comment`, `def main() {`,
+`payload() { return 1 }` and `[section] { key = "value" }`; `-k function` on it
+returns the four real functions and nothing else, of any kind. The heredoc rules
+were verified against real `bash`, not memory: a bare `EOF` ends a `<<'EOF'`
+body (a `'EOF'` line does not), `<<-` strips leading **tabs** only, and a
+terminator with a trailing space terminates nothing.
+
+Measured on 882 real scripts from `~/code`: summary bytes are **12.0%** of source
+against the fallback's 18.3%, and on the 437 scripts containing a function the
+medians are 0.14 and 0.20. Item count improved 16,200 → 14,047, which is 1.15×
+rather than the ~6× this section's "17 sections for 3 functions" figure suggests
+— that figure counts fallback sections against functions, and an item here can be
+a `case` arm or a 12-line `if` block. Token cost is the measure this section's
+argument rests on, and the summarizer is ahead on it.
+
 ### Phase 6 — JSON / JSONL
 
 **1.1% of reads, 2,067 files.** The 1,782 MB on disk is a red herring: 1,754 MB

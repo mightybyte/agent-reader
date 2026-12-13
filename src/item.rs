@@ -108,6 +108,11 @@ pub enum ItemKind {
     Warning,
     Failure,
     Note,
+    // Shell
+    /// A `case … in` arm: `Darwin)` / `a|b)`.
+    Case,
+    /// A run of top-level shell commands, grouped between blank lines.
+    Command,
     // Fallback
     Unknown,
 }
@@ -173,6 +178,8 @@ impl ItemKind {
         ItemKind::Warning,
         ItemKind::Failure,
         ItemKind::Note,
+        ItemKind::Case,
+        ItemKind::Command,
         ItemKind::Unknown,
     ];
 
@@ -228,6 +235,8 @@ impl ItemKind {
             ItemKind::Warning => "warning",
             ItemKind::Failure => "failure",
             ItemKind::Note => "note",
+            ItemKind::Case => "case",
+            ItemKind::Command => "command",
             ItemKind::Unknown => "unknown",
         }
     }
@@ -300,6 +309,11 @@ impl ItemKind {
             ItemKind::ModeChange => 8,
             ItemKind::Binary => 9,
             ItemKind::Heading => 30,
+            // Shell: a case arm is a named branch of a command, so it ranks
+            // with a function rather than below a command run — a reader
+            // looking at a `case` wants the arms, not the commands around them.
+            ItemKind::Case => 21,
+            ItemKind::Command => 29,
             ItemKind::Unknown => 40,
         }
     }
