@@ -1,12 +1,25 @@
 //! Format-specific summarizers.
 
+pub mod c;
+pub mod cpp;
+pub mod csharp;
 pub mod ci;
+pub mod dart;
 pub mod diff;
 pub mod gha;
+pub mod go;
 pub mod haskell;
+pub mod java;
 pub mod javascript;
 pub mod json;
+pub mod kotlin;
+pub mod lua;
 pub mod markdown;
+pub mod php;
 pub mod python;
+pub mod r;
+pub mod ruby;
 pub mod rust;
+pub mod sql;
+pub mod swift;
 pub mod text;

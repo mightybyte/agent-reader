@@ -204,6 +204,31 @@ impl Mask {
     pub fn python(text: &str) -> Mask {
         python_mask(text)
     }
+
+    /// Mask for C-family languages (Java, C, C++, C#, Go, Swift).
+    pub fn c_family(text: &str) -> Mask {
+        c_family_mask(text)
+    }
+
+    /// Mask for SQL source.
+    pub fn sql(text: &str) -> Mask {
+        sql_mask(text)
+    }
+
+    /// Mask for Lua source.
+    pub fn lua(text: &str) -> Mask {
+        lua_mask(text)
+    }
+
+    /// Mask for R source.
+    pub fn r_lang(text: &str) -> Mask {
+        r_mask(text)
+    }
+
+    /// Mask for Ruby source.
+    pub fn ruby(text: &str) -> Mask {
+        ruby_mask(text)
+    }
 }
 
 fn blank(out: &mut [u8], start: usize, end: usize) {
@@ -439,6 +464,300 @@ pub fn truncate(s: &str, max: usize) -> String {
     let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
     out.push('…');
     out
+}
+
+// ---- C-family masking ----
+
+/// Mask for C-family source: `//` line comments, `/* */` block comments
+/// (non-nesting), `"..."` strings, and `'...'` char literals.
+fn c_family_mask(text: &str) -> Mask {
+    let src = text.as_bytes();
+    let n = src.len();
+    let mut out = src.to_vec();
+    let mut literals: Vec<Span> = Vec::new();
+    let mut i = 0;
+
+    while i < n {
+        match src[i] {
+            b'/' if i + 1 < n && src[i + 1] == b'/' => {
+                let start = i;
+                while i < n && src[i] != b'\n' {
+                    i += 1;
+                }
+                blank(&mut out, start, i);
+            }
+            b'/' if i + 1 < n && src[i + 1] == b'*' => {
+                let start = i;
+                i += 2;
+                while i + 1 < n && !(src[i] == b'*' && src[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(n);
+                blank(&mut out, start, i);
+            }
+            b'"' => {
+                let start = i;
+                i = c_string_end(src, i);
+                blank(&mut out, start, i);
+                literals.push(Span::new(start, i));
+            }
+            b'\'' => {
+                let start = i;
+                i = c_char_end(src, i);
+                blank(&mut out, start, i);
+            }
+            _ => i += 1,
+        }
+    }
+
+    literals.sort();
+    Mask {
+        masked: String::from_utf8(out)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+        pragmas: Vec::new(),
+        literals,
+        comments: Vec::new(),
+    }
+}
+
+fn c_string_end(src: &[u8], i: usize) -> usize {
+    let n = src.len();
+    let mut j = i + 1;
+    while j < n {
+        match src[j] {
+            b'\\' => j = (j + 2).min(n),
+            b'"' => return j + 1,
+            b'\n' => return j,
+            _ => j += 1,
+        }
+    }
+    n
+}
+
+fn c_char_end(src: &[u8], i: usize) -> usize {
+    let n = src.len();
+    let mut j = i + 1;
+    while j < n {
+        match src[j] {
+            b'\\' => j = (j + 2).min(n),
+            b'\'' => return j + 1,
+            b'\n' => return j,
+            _ => j += 1,
+        }
+    }
+    n
+}
+
+// ---- SQL masking ----
+
+/// Mask for SQL: `--` line comments, `/* */` block comments (non-nesting),
+/// and `'...'` single-quoted strings (doubled `''` is an escaped quote).
+fn sql_mask(text: &str) -> Mask {
+    let src = text.as_bytes();
+    let n = src.len();
+    let mut out = src.to_vec();
+    let mut literals: Vec<Span> = Vec::new();
+    let mut i = 0;
+
+    while i < n {
+        match src[i] {
+            b'-' if i + 1 < n && src[i + 1] == b'-' => {
+                let start = i;
+                while i < n && src[i] != b'\n' {
+                    i += 1;
+                }
+                blank(&mut out, start, i);
+            }
+            b'/' if i + 1 < n && src[i + 1] == b'*' => {
+                let start = i;
+                i += 2;
+                while i + 1 < n && !(src[i] == b'*' && src[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(n);
+                blank(&mut out, start, i);
+            }
+            b'\'' => {
+                let start = i;
+                i = sql_string_end(src, i);
+                blank(&mut out, start, i);
+                literals.push(Span::new(start, i));
+            }
+            _ => i += 1,
+        }
+    }
+
+    literals.sort();
+    Mask {
+        masked: String::from_utf8(out)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+        pragmas: Vec::new(),
+        literals,
+        comments: Vec::new(),
+    }
+}
+
+fn sql_string_end(src: &[u8], i: usize) -> usize {
+    let n = src.len();
+    let mut j = i + 1;
+    while j < n {
+        match src[j] {
+            b'\'' => {
+                if j + 1 < n && src[j + 1] == b'\'' {
+                    j += 2;
+                } else {
+                    return j + 1;
+                }
+            }
+            b'\n' => return j,
+            _ => j += 1,
+        }
+    }
+    n
+}
+
+// ---- Lua masking ----
+
+fn lua_mask(text: &str) -> Mask {
+    let src = text.as_bytes();
+    let n = src.len();
+    let mut out = src.to_vec();
+    let mut literals: Vec<Span> = Vec::new();
+    let mut i = 0;
+
+    while i < n {
+        match src[i] {
+            b'-' if i + 1 < n && src[i + 1] == b'-' => {
+                // Check for --[[ long comment ]]
+                if i + 3 < n && src[i + 2] == b'[' && src[i + 3] == b'[' {
+                    let start = i;
+                    i += 4;
+                    while i + 1 < n && !(src[i] == b']' && src[i + 1] == b']') { i += 1; }
+                    i = (i + 2).min(n);
+                    blank(&mut out, start, i);
+                } else {
+                    let start = i;
+                    while i < n && src[i] != b'\n' { i += 1; }
+                    blank(&mut out, start, i);
+                }
+            }
+            b'[' if i + 1 < n && src[i + 1] == b'[' => {
+                // Long string [[...]]
+                let start = i;
+                i += 2;
+                while i + 1 < n && !(src[i] == b']' && src[i + 1] == b']') { i += 1; }
+                i = (i + 2).min(n);
+                blank(&mut out, start, i);
+                literals.push(Span::new(start, i));
+            }
+            b'"' | b'\'' => {
+                let quote = src[i];
+                let start = i;
+                i += 1;
+                while i < n && src[i] != quote {
+                    if src[i] == b'\\' { i += 1; }
+                    if src[i] == b'\n' { break; }
+                    i += 1;
+                }
+                if i < n { i += 1; }
+                blank(&mut out, start, i);
+                literals.push(Span::new(start, i));
+            }
+            _ => i += 1,
+        }
+    }
+
+    literals.sort();
+    Mask {
+        masked: String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+        pragmas: Vec::new(), literals, comments: Vec::new(),
+    }
+}
+
+// ---- R masking ----
+
+fn r_mask(text: &str) -> Mask {
+    let src = text.as_bytes();
+    let n = src.len();
+    let mut out = src.to_vec();
+    let mut literals: Vec<Span> = Vec::new();
+    let mut i = 0;
+
+    while i < n {
+        match src[i] {
+            b'#' => {
+                let start = i;
+                while i < n && src[i] != b'\n' { i += 1; }
+                blank(&mut out, start, i);
+            }
+            b'"' | b'\'' => {
+                let quote = src[i];
+                let start = i;
+                i += 1;
+                while i < n && src[i] != quote {
+                    if src[i] == b'\\' { i += 1; }
+                    if src[i] == b'\n' { break; }
+                    i += 1;
+                }
+                if i < n { i += 1; }
+                blank(&mut out, start, i);
+                literals.push(Span::new(start, i));
+            }
+            _ => i += 1,
+        }
+    }
+
+    literals.sort();
+    Mask {
+        masked: String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+        pragmas: Vec::new(), literals, comments: Vec::new(),
+    }
+}
+
+// ---- Ruby masking ----
+
+fn ruby_mask(text: &str) -> Mask {
+    let src = text.as_bytes();
+    let n = src.len();
+    let mut out = src.to_vec();
+    let mut literals: Vec<Span> = Vec::new();
+    let mut i = 0;
+
+    while i < n {
+        match src[i] {
+            b'#' => {
+                let start = i;
+                while i < n && src[i] != b'\n' { i += 1; }
+                blank(&mut out, start, i);
+            }
+            b'=' if i + 5 < n && &src[i..i + 6] == b"=begin" => {
+                let start = i;
+                while i + 3 < n && &src[i..i + 4] != b"=end" { i += 1; }
+                i = (i + 4).min(n);
+                blank(&mut out, start, i);
+            }
+            b'"' | b'\'' => {
+                let quote = src[i];
+                let start = i;
+                i += 1;
+                while i < n && src[i] != quote {
+                    if src[i] == b'\\' { i += 1; }
+                    if src[i] == b'\n' && quote == b'\'' { break; }
+                    i += 1;
+                }
+                if i < n { i += 1; }
+                blank(&mut out, start, i);
+                literals.push(Span::new(start, i));
+            }
+            _ => i += 1,
+        }
+    }
+
+    literals.sort();
+    Mask {
+        masked: String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+        pragmas: Vec::new(), literals, comments: Vec::new(),
+    }
 }
 
 // ---- JavaScript / TypeScript masking ----

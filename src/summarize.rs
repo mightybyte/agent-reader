@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::item::ItemKind;
-use crate::lang::{ci, diff, gha, haskell, javascript, json, markdown, python, rust, text};
+use crate::lang::{c, cpp, csharp, ci, dart, diff, gha, go, haskell, java, javascript, json, kotlin, lua, markdown, php, python, r, ruby, rust, sql, swift, text};
 use crate::source::Source;
 use crate::Summary;
 
@@ -118,7 +118,20 @@ pub trait Summarize {
 pub fn all() -> Vec<Box<dyn Summarize>> {
     vec![
         Box::new(haskell::Haskell),
+        Box::new(java::Java),
+       Box::new(go::Go),
+       Box::new(php::Php),
+       Box::new(dart::Dart),
+       Box::new(c::C),
+       Box::new(cpp::Cpp),
+       Box::new(csharp::CSharp),
+        Box::new(sql::Sql),
+        Box::new(lua::Lua),
+        Box::new(r::RLang),
+        Box::new(ruby::Ruby),
         Box::new(gha::GithubActions),
+        Box::new(kotlin::Kotlin),
+        Box::new(swift::Swift),
         Box::new(ci::CiLog),
         Box::new(diff::Diff),
         Box::new(javascript::JavaScript),
@@ -182,7 +195,20 @@ pub fn detect_by_exact_path(path: &Path) -> Option<Box<dyn Summarize>> {
         "diff" | "patch" => Some(Box::new(diff::Diff)),
         "py" | "pyi" | "pyw" => Some(Box::new(python::Python)),
         "rs" => Some(Box::new(rust::Rust)),
+        "java" => Some(Box::new(java::Java)),
+       "go" => Some(Box::new(go::Go)),
+       "php" => Some(Box::new(php::Php)),
+       "dart" => Some(Box::new(dart::Dart)),
+       "c" | "h" => Some(Box::new(c::C)),
+       "cpp" | "cxx" | "cc" | "hpp" | "hxx" | "hh" => Some(Box::new(cpp::Cpp)),
+       "cs" => Some(Box::new(csharp::CSharp)),
+        "sql" => Some(Box::new(sql::Sql)),
+        "lua" => Some(Box::new(lua::Lua)),
+        "r" | "R" => Some(Box::new(r::RLang)),
+        "rb" => Some(Box::new(ruby::Ruby)),
         "gha" => Some(Box::new(gha::GithubActions)),
+       "kt" | "kts" => Some(Box::new(kotlin::Kotlin)),
+       "swift" => Some(Box::new(swift::Swift)),
         // `.json` claims the file whatever its content, and `jsonl`/`ndjson`
         // name their shape outright. A `.json` that does not parse is exactly
         // the case `metadata.valid_json` exists for: it is reported as a file
@@ -209,6 +235,19 @@ pub fn detect_by_path(path: &Path) -> Option<Box<dyn Summarize>> {
         "diff" | "patch" => Some(Box::new(diff::Diff)),
         "py" | "pyi" | "pyw" => Some(Box::new(python::Python)),
         "rs" => Some(Box::new(rust::Rust)),
+        "java" => Some(Box::new(java::Java)),
+       "go" => Some(Box::new(go::Go)),
+       "php" => Some(Box::new(php::Php)),
+       "dart" => Some(Box::new(dart::Dart)),
+       "c" | "h" => Some(Box::new(c::C)),
+       "cpp" | "cxx" | "cc" | "hpp" | "hxx" | "hh" => Some(Box::new(cpp::Cpp)),
+       "cs" => Some(Box::new(csharp::CSharp)),
+        "sql" => Some(Box::new(sql::Sql)),
+        "lua" => Some(Box::new(lua::Lua)),
+        "r" | "R" => Some(Box::new(r::RLang)),
+        "rb" => Some(Box::new(ruby::Ruby)),
+       "kt" | "kts" => Some(Box::new(kotlin::Kotlin)),
+       "swift" => Some(Box::new(swift::Swift)),
         // `.log`/`.txt` need a content check before we know *which* log
         // summarizer applies: a GitHub Actions run log and a single job's raw
         // step output are different documents, distinguished by content not
