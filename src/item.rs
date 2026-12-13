@@ -67,12 +67,62 @@ pub enum ItemKind {
     /// include as [`ItemKind::Import`], so no other kind has to be invented for
     /// a construct the crate already has a vocabulary for.
     Attr,
+    // Rust
+    /// `struct Foo { … }`
+    Struct,
+    /// `impl Trait for Type { … }` / `impl Type { … }`
+    Impl,
+    /// `trait Foo { … }`
+    Trait,
+    /// `mod foo;` / `mod foo { … }`
+    Mod,
+    /// `macro_rules! foo { … }`
+    MacroRules,
+    /// `static NAME: T = …;`
+    Static,
+    // Diff / patch
+    /// One file's changes: a `diff --git` section, or a bare `--- `/`+++ `
+    /// pair.
+    File,
+    /// An `@@ … @@` block.
+    Hunk,
+    /// `rename from` / `rename to`, or `copy from` / `copy to`.
+    Rename,
+    /// `old mode` / `new mode`, `new file mode`, `deleted file mode`.
+    ModeChange,
+    /// A binary file's diff, which has no hunks by definition.
+    Binary,
+    // Python
+    /// The `if __name__ == "__main__":` block.
+    ///
+    /// A kind of its own rather than a `Section`, because it is the one region
+    /// of a Python file a reader looks for by name, and because `-k main` has to
+    /// be able to ask for it.
+    Main,
+    /// A module docstring, or a class's own.
+    ///
+    /// The one item whose label is prose rather than an identifier, because the
+    /// docstring *is* prose and quoting its opening line is what a reader wants
+    /// — `"""Masking: nothing inside a comment becomes an item."""` names the
+    /// file better than any single token could. That makes it the Python
+    /// analogue of a Markdown heading: the file describing itself.
+    Doc,
+    // JSON / JSONL
+    /// A JSON object key (top level), or a field of a JSONL record.
+    Key,
+    /// A sampled element of a top-level JSON array.
+    Element,
     // CI / build logs
     Section,
     Error,
     Warning,
     Failure,
     Note,
+    // Shell
+    /// A `case … in` arm: `Darwin)` / `a|b)`.
+    Case,
+    /// A run of top-level shell commands, grouped between blank lines.
+    Command,
     // Fallback
     Unknown,
 }
@@ -119,11 +169,28 @@ impl ItemKind {
         ItemKind::Export,
         ItemKind::Declare,
         ItemKind::Attr,
+        ItemKind::Struct,
+        ItemKind::Impl,
+        ItemKind::Trait,
+        ItemKind::Mod,
+        ItemKind::MacroRules,
+        ItemKind::Static,
+        ItemKind::File,
+        ItemKind::Hunk,
+        ItemKind::Rename,
+        ItemKind::ModeChange,
+        ItemKind::Binary,
+        ItemKind::Main,
+        ItemKind::Doc,
+        ItemKind::Key,
+        ItemKind::Element,
         ItemKind::Section,
         ItemKind::Error,
         ItemKind::Warning,
         ItemKind::Failure,
         ItemKind::Note,
+        ItemKind::Case,
+        ItemKind::Command,
         ItemKind::Unknown,
     ];
 
@@ -160,11 +227,28 @@ impl ItemKind {
             ItemKind::Export => "export",
             ItemKind::Declare => "declare",
             ItemKind::Attr => "attr",
+            ItemKind::Struct => "struct",
+            ItemKind::Impl => "impl",
+            ItemKind::Trait => "trait",
+            ItemKind::Mod => "mod",
+            ItemKind::MacroRules => "macro",
+            ItemKind::Static => "static",
+            ItemKind::File => "file",
+            ItemKind::Hunk => "hunk",
+            ItemKind::Rename => "rename",
+            ItemKind::ModeChange => "mode",
+            ItemKind::Binary => "binary",
+            ItemKind::Main => "main",
+            ItemKind::Doc => "doc",
+            ItemKind::Key => "key",
+            ItemKind::Element => "element",
             ItemKind::Section => "section",
             ItemKind::Error => "error",
             ItemKind::Warning => "warning",
             ItemKind::Failure => "failure",
             ItemKind::Note => "note",
+            ItemKind::Case => "case",
+            ItemKind::Command => "command",
             ItemKind::Unknown => "unknown",
         }
     }
@@ -200,6 +284,11 @@ impl ItemKind {
             ItemKind::OtherDecl => 27,
             ItemKind::Job => 3,
             ItemKind::Step => 4,
+            // A JSON key or a sampled array element is the only structure the
+            // format has, so it ranks just below the log sections that play the
+            // same role in a log.
+            ItemKind::Key => 5,
+            ItemKind::Element => 6,
             // Ranked with the Haskell declaration kinds: a reader looking at a
             // TypeScript file wants the interfaces and functions before the
             // bindings, and the bindings before nothing at all.
@@ -210,12 +299,36 @@ impl ItemKind {
             ItemKind::Class => 14,
             ItemKind::Export => 12,
             ItemKind::Declare => 19,
+            // Ranked beside the TypeScript declaration kinds: a reader opening a
+            // Rust file wants the types and traits before the functions, and the
+            // functions before the constants.
+            ItemKind::Struct => 14,
+            ItemKind::Trait => 16,
+            ItemKind::Impl => 18,
+            ItemKind::Mod => 11,
+            ItemKind::MacroRules => 21,
+            ItemKind::Static => 28,
             ItemKind::Method => 20,
+            ItemKind::Main => 21,
+            ItemKind::Doc => 9,
             ItemKind::Variable => 28,
             // Nix: an attribute is the file's structure, so it ranks with the
             // declaration kinds.
             ItemKind::Attr => 13,
+            // A diff is its own structure: which files changed, then how much
+            // changed in each. Ranked above the declaration kinds because the
+            // file list is the diff's table of contents.
+            ItemKind::File => 5,
+            ItemKind::Hunk => 6,
+            ItemKind::Rename => 7,
+            ItemKind::ModeChange => 8,
+            ItemKind::Binary => 9,
             ItemKind::Heading => 30,
+            // Shell: a case arm is a named branch of a command, so it ranks
+            // with a function rather than below a command run — a reader
+            // looking at a `case` wants the arms, not the commands around them.
+            ItemKind::Case => 21,
+            ItemKind::Command => 29,
             ItemKind::Unknown => 40,
         }
     }

@@ -1,0 +1,2018 @@
+{
+  "service_00": {
+    "host": "10.0.0.0",
+    "port": 8000,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 100,
+      "burst": 200,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 0 in the fleet registry."
+  },
+  "service_01": {
+    "host": "10.0.0.1",
+    "port": 8001,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 101,
+      "burst": 202,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 1 in the fleet registry."
+  },
+  "service_02": {
+    "host": "10.0.0.2",
+    "port": 8002,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 102,
+      "burst": 204,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 2 in the fleet registry."
+  },
+  "service_03": {
+    "host": "10.0.0.3",
+    "port": 8003,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 103,
+      "burst": 206,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 3 in the fleet registry."
+  },
+  "service_04": {
+    "host": "10.0.0.4",
+    "port": 8004,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 104,
+      "burst": 208,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 4 in the fleet registry."
+  },
+  "service_05": {
+    "host": "10.0.0.5",
+    "port": 8005,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 105,
+      "burst": 210,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 5 in the fleet registry."
+  },
+  "service_06": {
+    "host": "10.0.0.6",
+    "port": 8006,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 106,
+      "burst": 212,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 6 in the fleet registry."
+  },
+  "service_07": {
+    "host": "10.0.0.7",
+    "port": 8007,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 107,
+      "burst": 214,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 7 in the fleet registry."
+  },
+  "service_08": {
+    "host": "10.0.0.8",
+    "port": 8008,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 108,
+      "burst": 216,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 8 in the fleet registry."
+  },
+  "service_09": {
+    "host": "10.0.0.9",
+    "port": 8009,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 109,
+      "burst": 218,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 9 in the fleet registry."
+  },
+  "service_10": {
+    "host": "10.0.0.10",
+    "port": 8010,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 110,
+      "burst": 220,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 10 in the fleet registry."
+  },
+  "service_11": {
+    "host": "10.0.0.11",
+    "port": 8011,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 111,
+      "burst": 222,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 11 in the fleet registry."
+  },
+  "service_12": {
+    "host": "10.0.0.12",
+    "port": 8012,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 112,
+      "burst": 224,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 12 in the fleet registry."
+  },
+  "service_13": {
+    "host": "10.0.0.13",
+    "port": 8013,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 113,
+      "burst": 226,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 13 in the fleet registry."
+  },
+  "service_14": {
+    "host": "10.0.0.14",
+    "port": 8014,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 114,
+      "burst": 228,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 14 in the fleet registry."
+  },
+  "service_15": {
+    "host": "10.0.0.15",
+    "port": 8015,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 115,
+      "burst": 230,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 15 in the fleet registry."
+  },
+  "service_16": {
+    "host": "10.0.1.0",
+    "port": 8016,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 116,
+      "burst": 232,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 16 in the fleet registry."
+  },
+  "service_17": {
+    "host": "10.0.1.1",
+    "port": 8017,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 117,
+      "burst": 234,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 17 in the fleet registry."
+  },
+  "service_18": {
+    "host": "10.0.1.2",
+    "port": 8018,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 118,
+      "burst": 236,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 18 in the fleet registry."
+  },
+  "service_19": {
+    "host": "10.0.1.3",
+    "port": 8019,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 119,
+      "burst": 238,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 19 in the fleet registry."
+  },
+  "service_20": {
+    "host": "10.0.1.4",
+    "port": 8020,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 120,
+      "burst": 240,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 20 in the fleet registry."
+  },
+  "service_21": {
+    "host": "10.0.1.5",
+    "port": 8021,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 121,
+      "burst": 242,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 21 in the fleet registry."
+  },
+  "service_22": {
+    "host": "10.0.1.6",
+    "port": 8022,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 122,
+      "burst": 244,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 22 in the fleet registry."
+  },
+  "service_23": {
+    "host": "10.0.1.7",
+    "port": 8023,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 123,
+      "burst": 246,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 23 in the fleet registry."
+  },
+  "service_24": {
+    "host": "10.0.1.8",
+    "port": 8024,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 124,
+      "burst": 248,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 24 in the fleet registry."
+  },
+  "service_25": {
+    "host": "10.0.1.9",
+    "port": 8025,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 125,
+      "burst": 250,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 25 in the fleet registry."
+  },
+  "service_26": {
+    "host": "10.0.1.10",
+    "port": 8026,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 126,
+      "burst": 252,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 26 in the fleet registry."
+  },
+  "service_27": {
+    "host": "10.0.1.11",
+    "port": 8027,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 127,
+      "burst": 254,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 27 in the fleet registry."
+  },
+  "service_28": {
+    "host": "10.0.1.12",
+    "port": 8028,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 128,
+      "burst": 256,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 28 in the fleet registry."
+  },
+  "service_29": {
+    "host": "10.0.1.13",
+    "port": 8029,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 129,
+      "burst": 258,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 29 in the fleet registry."
+  },
+  "service_30": {
+    "host": "10.0.1.14",
+    "port": 8030,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 130,
+      "burst": 260,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 30 in the fleet registry."
+  },
+  "service_31": {
+    "host": "10.0.1.15",
+    "port": 8031,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 131,
+      "burst": 262,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 31 in the fleet registry."
+  },
+  "service_32": {
+    "host": "10.0.2.0",
+    "port": 8032,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 132,
+      "burst": 264,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 32 in the fleet registry."
+  },
+  "service_33": {
+    "host": "10.0.2.1",
+    "port": 8033,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 133,
+      "burst": 266,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 33 in the fleet registry."
+  },
+  "service_34": {
+    "host": "10.0.2.2",
+    "port": 8034,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 134,
+      "burst": 268,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 34 in the fleet registry."
+  },
+  "service_35": {
+    "host": "10.0.2.3",
+    "port": 8035,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 135,
+      "burst": 270,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 35 in the fleet registry."
+  },
+  "service_36": {
+    "host": "10.0.2.4",
+    "port": 8036,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 136,
+      "burst": 272,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 36 in the fleet registry."
+  },
+  "service_37": {
+    "host": "10.0.2.5",
+    "port": 8037,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 137,
+      "burst": 274,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 37 in the fleet registry."
+  },
+  "service_38": {
+    "host": "10.0.2.6",
+    "port": 8038,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 138,
+      "burst": 276,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 38 in the fleet registry."
+  },
+  "service_39": {
+    "host": "10.0.2.7",
+    "port": 8039,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 139,
+      "burst": 278,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 39 in the fleet registry."
+  },
+  "service_40": {
+    "host": "10.0.2.8",
+    "port": 8040,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 140,
+      "burst": 280,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 40 in the fleet registry."
+  },
+  "service_41": {
+    "host": "10.0.2.9",
+    "port": 8041,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 141,
+      "burst": 282,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 41 in the fleet registry."
+  },
+  "service_42": {
+    "host": "10.0.2.10",
+    "port": 8042,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 142,
+      "burst": 284,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 42 in the fleet registry."
+  },
+  "service_43": {
+    "host": "10.0.2.11",
+    "port": 8043,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 143,
+      "burst": 286,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 43 in the fleet registry."
+  },
+  "service_44": {
+    "host": "10.0.2.12",
+    "port": 8044,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 144,
+      "burst": 288,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 44 in the fleet registry."
+  },
+  "service_45": {
+    "host": "10.0.2.13",
+    "port": 8045,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 145,
+      "burst": 290,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 45 in the fleet registry."
+  },
+  "service_46": {
+    "host": "10.0.2.14",
+    "port": 8046,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 146,
+      "burst": 292,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 46 in the fleet registry."
+  },
+  "service_47": {
+    "host": "10.0.2.15",
+    "port": 8047,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 147,
+      "burst": 294,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 47 in the fleet registry."
+  },
+  "service_48": {
+    "host": "10.0.3.0",
+    "port": 8048,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 148,
+      "burst": 296,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 48 in the fleet registry."
+  },
+  "service_49": {
+    "host": "10.0.3.1",
+    "port": 8049,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 149,
+      "burst": 298,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 49 in the fleet registry."
+  },
+  "service_50": {
+    "host": "10.0.3.2",
+    "port": 8050,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 150,
+      "burst": 300,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 50 in the fleet registry."
+  },
+  "service_51": {
+    "host": "10.0.3.3",
+    "port": 8051,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 151,
+      "burst": 302,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 51 in the fleet registry."
+  },
+  "service_52": {
+    "host": "10.0.3.4",
+    "port": 8052,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 152,
+      "burst": 304,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 52 in the fleet registry."
+  },
+  "service_53": {
+    "host": "10.0.3.5",
+    "port": 8053,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 153,
+      "burst": 306,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 53 in the fleet registry."
+  },
+  "service_54": {
+    "host": "10.0.3.6",
+    "port": 8054,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 154,
+      "burst": 308,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 54 in the fleet registry."
+  },
+  "service_55": {
+    "host": "10.0.3.7",
+    "port": 8055,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 155,
+      "burst": 310,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 55 in the fleet registry."
+  },
+  "service_56": {
+    "host": "10.0.3.8",
+    "port": 8056,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 156,
+      "burst": 312,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 56 in the fleet registry."
+  },
+  "service_57": {
+    "host": "10.0.3.9",
+    "port": 8057,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 157,
+      "burst": 314,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 57 in the fleet registry."
+  },
+  "service_58": {
+    "host": "10.0.3.10",
+    "port": 8058,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 158,
+      "burst": 316,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 58 in the fleet registry."
+  },
+  "service_59": {
+    "host": "10.0.3.11",
+    "port": 8059,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 159,
+      "burst": 318,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 59 in the fleet registry."
+  },
+  "service_60": {
+    "host": "10.0.3.12",
+    "port": 8060,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 160,
+      "burst": 320,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 60 in the fleet registry."
+  },
+  "service_61": {
+    "host": "10.0.3.13",
+    "port": 8061,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 161,
+      "burst": 322,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 61 in the fleet registry."
+  },
+  "service_62": {
+    "host": "10.0.3.14",
+    "port": 8062,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 162,
+      "burst": 324,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 62 in the fleet registry."
+  },
+  "service_63": {
+    "host": "10.0.3.15",
+    "port": 8063,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 163,
+      "burst": 326,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 63 in the fleet registry."
+  },
+  "service_64": {
+    "host": "10.0.4.0",
+    "port": 8064,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 164,
+      "burst": 328,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 64 in the fleet registry."
+  },
+  "service_65": {
+    "host": "10.0.4.1",
+    "port": 8065,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 165,
+      "burst": 330,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 65 in the fleet registry."
+  },
+  "service_66": {
+    "host": "10.0.4.2",
+    "port": 8066,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 166,
+      "burst": 332,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 66 in the fleet registry."
+  },
+  "service_67": {
+    "host": "10.0.4.3",
+    "port": 8067,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 167,
+      "burst": 334,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 67 in the fleet registry."
+  },
+  "service_68": {
+    "host": "10.0.4.4",
+    "port": 8068,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 168,
+      "burst": 336,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 68 in the fleet registry."
+  },
+  "service_69": {
+    "host": "10.0.4.5",
+    "port": 8069,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 169,
+      "burst": 338,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 69 in the fleet registry."
+  },
+  "service_70": {
+    "host": "10.0.4.6",
+    "port": 8070,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 170,
+      "burst": 340,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 70 in the fleet registry."
+  },
+  "service_71": {
+    "host": "10.0.4.7",
+    "port": 8071,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 171,
+      "burst": 342,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 71 in the fleet registry."
+  },
+  "service_72": {
+    "host": "10.0.4.8",
+    "port": 8072,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 172,
+      "burst": 344,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 72 in the fleet registry."
+  },
+  "service_73": {
+    "host": "10.0.4.9",
+    "port": 8073,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 173,
+      "burst": 346,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 73 in the fleet registry."
+  },
+  "service_74": {
+    "host": "10.0.4.10",
+    "port": 8074,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 174,
+      "burst": 348,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 74 in the fleet registry."
+  },
+  "service_75": {
+    "host": "10.0.4.11",
+    "port": 8075,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 175,
+      "burst": 350,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 75 in the fleet registry."
+  },
+  "service_76": {
+    "host": "10.0.4.12",
+    "port": 8076,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 176,
+      "burst": 352,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 76 in the fleet registry."
+  },
+  "service_77": {
+    "host": "10.0.4.13",
+    "port": 8077,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 177,
+      "burst": 354,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 77 in the fleet registry."
+  },
+  "service_78": {
+    "host": "10.0.4.14",
+    "port": 8078,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 178,
+      "burst": 356,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 78 in the fleet registry."
+  },
+  "service_79": {
+    "host": "10.0.4.15",
+    "port": 8079,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 179,
+      "burst": 358,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 79 in the fleet registry."
+  },
+  "service_80": {
+    "host": "10.0.5.0",
+    "port": 8080,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 180,
+      "burst": 360,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 80 in the fleet registry."
+  },
+  "service_81": {
+    "host": "10.0.5.1",
+    "port": 8081,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 181,
+      "burst": 362,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 81 in the fleet registry."
+  },
+  "service_82": {
+    "host": "10.0.5.2",
+    "port": 8082,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 182,
+      "burst": 364,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 82 in the fleet registry."
+  },
+  "service_83": {
+    "host": "10.0.5.3",
+    "port": 8083,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 183,
+      "burst": 366,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 83 in the fleet registry."
+  },
+  "service_84": {
+    "host": "10.0.5.4",
+    "port": 8084,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 184,
+      "burst": 368,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 84 in the fleet registry."
+  },
+  "service_85": {
+    "host": "10.0.5.5",
+    "port": 8085,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 185,
+      "burst": 370,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 85 in the fleet registry."
+  },
+  "service_86": {
+    "host": "10.0.5.6",
+    "port": 8086,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 186,
+      "burst": 372,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 86 in the fleet registry."
+  },
+  "service_87": {
+    "host": "10.0.5.7",
+    "port": 8087,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 187,
+      "burst": 374,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 87 in the fleet registry."
+  },
+  "service_88": {
+    "host": "10.0.5.8",
+    "port": 8088,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 188,
+      "burst": 376,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 88 in the fleet registry."
+  },
+  "service_89": {
+    "host": "10.0.5.9",
+    "port": 8089,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 189,
+      "burst": 378,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 89 in the fleet registry."
+  },
+  "service_90": {
+    "host": "10.0.5.10",
+    "port": 8090,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 190,
+      "burst": 380,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 90 in the fleet registry."
+  },
+  "service_91": {
+    "host": "10.0.5.11",
+    "port": 8091,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 191,
+      "burst": 382,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 91 in the fleet registry."
+  },
+  "service_92": {
+    "host": "10.0.5.12",
+    "port": 8092,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 192,
+      "burst": 384,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 92 in the fleet registry."
+  },
+  "service_93": {
+    "host": "10.0.5.13",
+    "port": 8093,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 193,
+      "burst": 386,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": false,
+    "description": "Service number 93 in the fleet registry."
+  },
+  "service_94": {
+    "host": "10.0.5.14",
+    "port": 8094,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 194,
+      "burst": 388,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 94 in the fleet registry."
+  },
+  "service_95": {
+    "host": "10.0.5.15",
+    "port": 8095,
+    "protocols": [
+      "http",
+      "grpc",
+      "ws"
+    ],
+    "limits": {
+      "rps": 195,
+      "burst": 390,
+      "timeout_ms": 5000
+    },
+    "labels": {
+      "tier": "backend",
+      "region": "us-east-1",
+      "owner": "platform"
+    },
+    "enabled": true,
+    "description": "Service number 95 in the fleet registry."
+  }
+}
