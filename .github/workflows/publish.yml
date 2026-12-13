@@ -1,0 +1,86 @@
+name: Publish to crates.io
+
+# Deliberately a separate workflow from release.yml, and deliberately manual.
+#
+# crates.io refuses to re-publish a version, so a publish is the one step in
+# this repository that cannot be undone. Running it as a `needs:` of the binary
+# release would let a release-job failure leave the crate published and the
+# binaries missing — the exact state that has no recovery. Two independent
+# tools get it right (ripgrep keeps crates.io in its own workflow; uv's
+# release has an explicit comment that crate publishing is not a dependency
+# because "it isn't idempotent on retry").
+#
+# The precondition below is the point of the file: refuse to publish unless the
+# matching GitHub release exists *and* has artifacts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type the version to publish (must match Cargo.toml)"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  publish:
+    name: cargo publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Add a required reviewer to this environment in the repository settings;
+    # that is the second half of the guard.
+    environment: crates-io
+    permissions:
+      id-token: write # trusted publishing — no stored CARGO_REGISTRY_TOKEN
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version
+
+      - name: Refuse to publish an unreleased or incomplete version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          if ! grep -q "^version = \"$V\"$" Cargo.toml; then
+            echo "::error::Cargo.toml version does not match $V"
+            exit 1
+          fi
+          assets="$(gh release view "v$V" --json assets -q '.assets[].name')" || {
+            echo "::error::no GitHub release v$V — build and promote the release first"
+            exit 1
+          }
+          if ! grep -qxF SHA256SUMS <<<"$assets"; then
+            echo "::error::release v$V has no SHA256SUMS — it is not a complete release"
+            exit 1
+          fi
+
+      # A crate that does not build from its own tarball should never reach
+      # crates.io. `cargo package` already ran in CI, but the check is cheap
+      # and this is the last moment it can be made.
+      - name: Prove the tarball builds and runs before publishing it
+        run: |
+          set -euo pipefail
+          cargo package --locked
+          cargo install --locked --path "target/package/agent-reader-${{ inputs.confirm }}"
+          agr --version
+
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+
+      - name: Publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --locked
