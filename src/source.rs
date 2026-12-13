@@ -208,7 +208,11 @@ impl Source {
         Source::from_bytes(None, text.as_bytes())
     }
 
-    fn from_bytes(path: Option<PathBuf>, bytes: &[u8]) -> Source {
+    /// Build a source from bytes already in hand.
+    ///
+    /// `path` is only a label for diagnostics and extension-based detection;
+    /// nothing is read from it. Passing `None` names the source `<stdin>`.
+    pub(crate) fn from_bytes(path: Option<PathBuf>, bytes: &[u8]) -> Source {
         let text = match std::str::from_utf8(bytes) {
             Ok(s) => s.to_owned(),
             Err(_) => String::from_utf8_lossy(bytes).into_owned(),

@@ -259,7 +259,13 @@ pub fn looks_like_text(bytes: &[u8]) -> bool {
         // Truncation can cut a multi-byte sequence, so a bad tail is not
         // evidence of binary. Only a *prefix* that is mostly invalid is.
         Err(e) if e.error_len().is_some() && e.valid_up_to() < head.len() / 2 => false,
-        Err(e) => e.valid_up_to() < head.len() / 2,
+        // Everything else is text. This arm used to repeat the test above with
+        // the comparison the other way round, which classified a *mostly valid*
+        // file as binary: an 8 KiB cut through a multi-byte character leaves
+        // `error_len() == None`, and reaching here at all means the prefix is
+        // at least half valid. The condition is "mostly invalid", and that is
+        // the arm above.
+        Err(_) => true,
     }
 }
 
@@ -498,6 +504,34 @@ fn looks_like_statement(line: &str) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod looks_like_text_tests {
+    use super::looks_like_text;
+
+    #[test]
+    fn a_multibyte_char_split_by_the_sniff_budget_is_still_text() {
+        // Regression: the fall-through arm of `looks_like_text` re-tested
+        // "mostly invalid" instead of returning true, so a valid UTF-8 file
+        // long enough for the 8 KiB cut to land inside a multi-byte character
+        // was classified binary and skipped. `error_len()` is `None` for a
+        // truncated sequence, so it reached that arm; the prefix was entirely
+        // valid, and the file was declared binary because it was too long.
+        let text = format!("{}{}\n", "a".repeat(8191), "\u{e9}".repeat(400));
+        let bytes = text.as_bytes();
+        assert!(bytes.len() > 8192, "the cut must land inside the file");
+        assert!(looks_like_text(bytes), "valid UTF-8 is text at any length");
+    }
+
+    #[test]
+    fn mostly_invalid_utf8_is_still_binary() {
+        // The rule the arm above was supposed to keep: a prefix that is mostly
+        // invalid *is* evidence of binary, and must not be summarized.
+        let mut bytes = b"ab".to_vec();
+        bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0xfe, 0xff, 0xfe]);
+        assert!(!looks_like_text(&bytes));
+    }
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@
 pub mod item;
 pub mod lang;
 pub mod output;
+pub mod passthrough;
 pub mod scan;
 pub mod search;
 pub mod select;
