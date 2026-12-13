@@ -253,13 +253,16 @@ agr [OPTIONS] <PATH>...
   -t, --type <TYPE>        Force a summarizer instead of detecting
   -o, --output <FORMAT>    text | json | labels | offsets  [default: text]
   -k, --kinds <KIND>       Keep only these item kinds (comma separated)
-  -l, --log-level <L>      info | warning | error
   -n, --max-items <N>      Cap items per file
   -x, --extract <SELECTOR> Print the exact bytes of matching item(s)
       --no-noise           Drop structural items (log sections, imports)
       --no-recursive       Do not descend into subdirectories
       --all-files          Include unknown extensions when walking
       --list-formats       Print formats and kinds
+
+  Log file options (ci-log, gha only):
+  -l, --log-level <L>      info | warning | error
+      --failures-only      Keep only failures and the structure leading to them
 ```
 
 `-` reads stdin. Exit code is 1 when no format matched, 2 on error.

@@ -40,17 +40,29 @@ struct Cli {
     max_items: Option<usize>,
 
     /// Minimum log level for diagnostics: info, warning, or error.
+    ///
+    /// Meaningful only for log formats (ci-log, gha), the only formats that
+    /// assign severities to their items. For other formats nothing is removed.
     #[arg(short = 'l', long, value_name = "LEVEL")]
+    #[arg(help_heading = "Log file options (ci-log, gha)")]
     log_level: Option<String>,
 
     /// Omit structural / low-signal items (log sections, summary notes,
     /// Haskell imports).
+    ///
+    /// Applies to every format, but what it drops is per format: source
+    /// formats drop imports, ci-log drops sections and notes, text drops
+    /// dividers; json, diff, markdown and gha drop nothing.
     #[arg(long)]
     no_noise: bool,
 
     /// Report only failures and the structure leading to them. For a CI log
     /// this is the job → step → diagnostic path, with no passing steps.
+    ///
+    /// Log formats only (ci-log, gha): they are the only formats that
+    /// produce failures. For other formats everything is kept.
     #[arg(long, alias = "failures")]
+    #[arg(help_heading = "Log file options (ci-log, gha)")]
     failures_only: bool,
 
     /// Print the exact file bytes for the matching item(s) instead of a
