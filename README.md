@@ -12,6 +12,45 @@ jump straight to the part that matters.
 The binary is `agr`. The point is not to describe a file; it is to make a file
 navigable without loading it.
 
+## Install
+
+The crate is `agent-reader` and the binary is `agr`, and that mismatch is the
+first thing to know: `agr` was already taken on crates.io by an unrelated
+crate, so the package carries the spelled-out name while the command stays
+short. Anything you type is `agr`; anything you fetch is `agent-reader`.
+
+```
+cargo install --locked agent-reader      # → ~/.cargo/bin/agr
+```
+
+If you would rather not compile, [`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall)
+picks the prebuilt binary for your platform off the matching GitHub release.
+Because the releases are named for cargo-binstall's `{name}-{version}-{target}`
+template and each archive wraps its contents in a single directory, this works
+with no `binstall` metadata in `Cargo.toml`:
+
+```
+cargo binstall agent-reader
+```
+
+Or take the tarball directly and put `agr` wherever you keep binaries:
+
+```
+https://github.com/mightybyte/agent-reader/releases/latest
+```
+
+Every release ships macOS (Apple Silicon and Intel) and Linux (musl and glibc,
+x86_64 and aarch64) builds, each with a `.sha256` alongside it and a
+`SHA256SUMS` covering the set. Build provenance is attested, so you can check
+that a given archive came from this repository's workflow:
+
+```
+gh attestation verify agent-reader-0.1.0-aarch64-apple-darwin.tar.gz \
+  --repo mightybyte/agent-reader
+```
+
+Building from source needs Rust 1.85 or newer.
+
 ```
 $ agr src/Servant/API/Verbs.hs
 src/Servant/API/Verbs.hs (haskell) 225 lines, 47 items

@@ -1,0 +1,215 @@
+name: Release
+
+# Tag-driven, draft-first. Pushing `v0.1.0` creates a *draft* release, builds
+# every target into it, verifies that all expected assets actually landed, and
+# only then promotes the draft. A matrix leg that dies leaves an invisible
+# draft rather than a public release missing a platform, and re-running the
+# workflow is idempotent because asset names are deterministic and uploading
+# into a draft overwrites.
+#
+# Publishing to crates.io is deliberately NOT here. It is the one step that
+# cannot be undone — crates.io refuses to re-publish a version — so it lives in
+# publish.yml, behind a manual dispatch and a check that this release exists.
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release (must match Cargo.toml)"
+        required: true
+
+permissions:
+  contents: write # create, upload into, and promote the release
+  id-token: write # attestations
+  attestations: write # attestations
+
+# Never cancel a release mid-flight: a half-cancelled run can leave a draft
+# with some assets and a tag that looks released.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  create-release:
+    name: create draft release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A tag that disagrees with Cargo.toml publishes a release whose assets
+      # are the wrong version. The failure is silent and, once crates.io is
+      # involved, permanent — so it is caught before anything is built.
+      - name: Verify the tag matches Cargo.toml
+        id: version
+        run: |
+          set -euo pipefail
+          v="${{ inputs.version || github.ref_name }}"
+          v="${v#v}"
+          if ! grep -q "^version = \"$v\"$" Cargo.toml; then
+            echo "::error::ref ${GITHUB_REF_NAME} does not match Cargo.toml version ($v)"
+            exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # --verify-tag refuses to invent a release for a tag that does not
+          # exist, which is the dispatch path's main footgun.
+          gh release create "v$V" \
+            --draft \
+            --verify-tag \
+            --title "v$V" \
+            --generate-notes
+
+  build:
+    name: build ${{ matrix.target }}
+    needs: create-release
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      # One platform failing must not hide the state of the other five; the
+      # `verify` job is the single gate that decides whether the release ships.
+      fail-fast: false
+      matrix:
+        include:
+          # Every leg is a *native* build. The crate's dependency tree is pure
+          # Rust — no cc, no libc, no openssl-sys, no pkg-config — so there is
+          # nothing that needs a controlled cross sysroot. `cross`, zigbuild and
+          # Docker are all unnecessary here, and `just` (which hand-writes
+          # linker flags for arm) is the precedent for saying so.
+          - target: aarch64-apple-darwin
+            os: macos-26
+          - target: x86_64-apple-darwin
+            os: macos-26-intel
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add ${{ matrix.target }}
+          rustc --version
+
+      # The musl targets ship their own crt objects and libc.a (Rust's
+      # `link-self-contained` is on by default for a statically linked musl
+      # build), so the system `cc` is only a linker *driver* — `musl-tools` is
+      # not needed. Nothing else here links anything, because there are no C
+      # dependencies.
+      - name: Build
+        run: cargo build --locked --release --target ${{ matrix.target }}
+
+      # The archive layout is load-bearing, not cosmetic: one directory named
+      # exactly as the archive minus its extension, with the binary at that
+      # directory's root. That is what makes `cargo binstall agent-reader` work
+      # with no [package.metadata.binstall] block — the filename matches its
+      # {name}-{version}-{target} template and the directory matches its
+      # bin-dir guess. Flattening the archive would break it.
+      - name: Package
+        env:
+          V: ${{ needs.create-release.outputs.version }}
+          T: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          name="agent-reader-${V}-${T}"
+          mkdir -p "$name"
+          cp "target/${T}/release/agr" LICENSE "$name"/
+          tar -czf "${name}.tar.gz" "$name"
+          # Two spaces, which is what `sha256sum -c` and `shasum -a 256` emit
+          # and what every other tool in this space ships.
+          shasum -a 256 "${name}.tar.gz" > "${name}.tar.gz.sha256"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: "agent-reader-*.tar.gz"
+
+      # Straight into the draft: deterministic names, so a re-run overwrites
+      # rather than duplicating.
+      - name: Upload into the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.create-release.outputs.version }}
+        run: gh release upload "v$V" agent-reader-*.tar.gz agent-reader-*.tar.gz.sha256
+
+  verify:
+    name: verify the release is complete
+    needs: [create-release, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # The cheapest reliability win available, and almost nobody does it: read
+      # back what actually shipped and assert it matches what we meant to ship.
+      # Without this, a skipped or failed leg is a release that is quietly
+      # missing a platform.
+      - name: Every expected asset must be attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.create-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          have="$(gh release view "v$V" --json assets -q '.assets[].name' | sort)"
+          rc=0
+          for t in aarch64-apple-darwin x86_64-apple-darwin \
+                   aarch64-unknown-linux-musl x86_64-unknown-linux-musl \
+                   aarch64-unknown-linux-gnu  x86_64-unknown-linux-gnu; do
+            for a in "agent-reader-$V-$t.tar.gz" "agent-reader-$V-$t.tar.gz.sha256"; do
+              if ! grep -qxF "$a" <<<"$have"; then
+                echo "::error::missing asset: $a"
+                rc=1
+              fi
+            done
+          done
+          exit $rc
+
+      # Regenerate the combined checksum file from the bytes that are actually
+      # published, not from the ones we think we published. This makes a re-run
+      # idempotent by construction: you always end up with a SHA256SUMS that
+      # describes reality.
+      - name: Regenerate SHA256SUMS from what shipped
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.create-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist && cd dist
+          gh release download "v$V" --pattern '*.tar.gz'
+          shasum -a 256 ./*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "v$V" SHA256SUMS --clobber
+
+  publish-release:
+    name: promote the draft
+    needs: [create-release, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.create-release.outputs.version }}
+        run: gh release edit "v$V" --draft=false

@@ -2,9 +2,14 @@
 name = "agent-reader"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.75"
-description = "Agent Reader: see what is in a file before it costs you the whole file. Structured items with line and byte offsets for Haskell, TypeScript/JavaScript, CI logs and Markdown."
+rust-version = "1.85"
+description = "See what is in a file before it costs you the whole file: labelled items with line and byte offsets for Haskell, Rust, Python, TypeScript/JavaScript, Nix, shell, Markdown, diffs, JSON and CI logs."
 license = "MIT"
+readme = "README.md"
+repository = "https://github.com/mightybyte/agent-reader"
+homepage = "https://github.com/mightybyte/agent-reader"
+keywords = ["cli", "code-navigation", "context-window", "llm", "agent"]
+categories = ["command-line-utilities", "development-tools"]
 
 [[bin]]
 name = "agr"

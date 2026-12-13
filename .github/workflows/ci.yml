@@ -55,6 +55,21 @@ jobs:
       - name: Doc tests
         run: cargo test --locked --doc
 
+      # Nothing reaches crates.io unless the crate proves it is publishable
+      # from its own tarball: package it, install from that tarball (not from
+      # the working directory), and run the binary. This catches a missing
+      # file in the package long before the version number is spent — crates.io
+      # will not let a version be re-published.
+      - name: The crate installs from its own package
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          set -euo pipefail
+          cargo package --locked
+          version="$(cargo metadata --format-version 1 --no-deps \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')"
+          cargo install --locked --path "target/package/agent-reader-${version}"
+          agr --version
+
   coverage:
     name: coverage
     runs-on: ubuntu-latest
