@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::item::ItemKind;
-use crate::lang::{ci, gha, haskell, javascript, markdown, text};
+use crate::lang::{ci, gha, haskell, javascript, markdown, python, text};
 use crate::source::Source;
 use crate::Summary;
 
@@ -121,6 +121,7 @@ pub fn all() -> Vec<Box<dyn Summarize>> {
         Box::new(gha::GithubActions),
         Box::new(ci::CiLog),
         Box::new(javascript::JavaScript),
+        Box::new(python::Python),
         Box::new(markdown::Markdown),
         Box::new(text::Text),
     ]
@@ -170,6 +171,7 @@ fn detect_by_exact_path(path: &Path) -> Option<Box<dyn Summarize>> {
         "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts" => {
             Some(Box::new(javascript::JavaScript))
         }
+        "py" | "pyi" | "pyw" => Some(Box::new(python::Python)),
         "gha" => Some(Box::new(gha::GithubActions)),
         _ => None,
     }
@@ -186,6 +188,7 @@ pub fn detect_by_path(path: &Path) -> Option<Box<dyn Summarize>> {
         "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts" => {
             Some(Box::new(javascript::JavaScript))
         }
+        "py" | "pyi" | "pyw" => Some(Box::new(python::Python)),
         // `.log`/`.txt` need a content check before we know *which* log
         // summarizer applies: a GitHub Actions run log and a single job's raw
         // step output are different documents, distinguished by content not
