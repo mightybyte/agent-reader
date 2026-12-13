@@ -369,6 +369,9 @@ pub struct Item {
     pub occurrences: u32,
     pub repeats: Vec<Span>,
     pub extras: BTreeMap<String, String>,
+    /// Number of `--search` matches in this item's byte range, or `None` when
+    /// no `--search` was given. See [`crate::search::Search::retain`].
+    pub num_matches: Option<usize>,
 }
 
 impl Item {
@@ -384,6 +387,7 @@ impl Item {
             occurrences: 1,
             repeats: Vec::new(),
             extras: BTreeMap::new(),
+            num_matches: None,
         }
     }
 

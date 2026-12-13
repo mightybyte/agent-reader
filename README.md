@@ -255,6 +255,7 @@ agr [OPTIONS] <PATH>...
   -o, --output <FORMAT>    text | json | labels | offsets  [default: text]
   -k, --kinds <KIND>       Keep only these item kinds (comma separated)
   -n, --max-items <N>      Cap items per file
+  -s, --search <REGEX>     Keep only items whose own bytes match
   -x, --extract <SELECTOR> Print the exact bytes of matching item(s)
       --no-noise           Drop structural items (log sections, imports)
       --no-recursive       Do not descend into subdirectories
@@ -305,6 +306,96 @@ drift. Because a span absorbs the blank lines that follow its content, an
 extraction may carry one trailing newline more than `sed -n` prints; trim it if
 you want the tight form.
 
+## Content search: `-s` / `--search`
+
+`-k` filters on *kind* and `-x re:` filters on *label*. `-s` is the third axis:
+it keeps an item iff the regex matches somewhere inside the item's own bytes —
+the half-open range `[start, end)` the item reports — so it filters on
+**content**.
+
+```
+$ agr -s 'pi \* r' tests/fixtures/haskell/Basic.hs
+tests/fixtures/haskell/Basic.hs (haskell) 49 lines, 1 items
+  language=haskell
+  [1 function]
+
+-- function
+ 35-38  area
+```
+
+The three axes compose, because each is a test on the item and none rewrites
+another's input: `-s` narrows by content, `-k` by kind, `-n` caps what is left.
+Search runs **before** `-n` truncation and before `-x` selection, so
+`-s table -n 2` still finds the tenth item, and `-x` selects from the searched
+set rather than from the whole file.
+
+Two details that are consequences of the item model, not of the flag:
+
+- **A deduplicated item is matched in every region it stands for.** A log item
+  reported `(x14)` has one span and thirteen repeats; a match in any of them
+  keeps the item. Searching only the first span would drop an item whose own
+  report says it occurred fourteen times.
+- **An item's span includes the whitespace that follows its content** (see
+  [spans absorb the whitespace that follows them](#spans-absorb-the-whitespace-that-follows-them)),
+  so `\n\n` and similar patterns match far more items than a reader expects.
+  That is the span's definition.
+
+Matching runs on `regex::bytes` against the original file bytes, so a file with
+invalid UTF-8 is searched rather than skipped, spans stay in the coordinate
+space everything else reports, and `(?-u)` patterns match raw bytes. Syntax is
+the [`regex`](https://docs.rs/regex) crate's; lookaround and backreferences are
+not supported. An empty pattern is rejected (`exit 2`) rather than silently
+matching everything, and a bad pattern fails once at startup, before any file is
+opened.
+
+Zero matching items is a **successful** run (`exit 0`), like `-k` with an
+unmatched kind: `-s` is a filter, not a search that reports absence. Use
+`-o labels` for a grep-shaped answer.
+
+### `num_matches`
+
+Every item reports how many times the pattern matched in the bytes it accounts
+for — in the JSON as `items[].num_matches`, and in the text report as a trailing
+`[N matches]`:
+
+```
+$ agr -s 'e' tests/fixtures/haskell/Basic.hs
+-- pragma
+  1  LANGUAGE: OverloadedStrings  [2 matches]
+  2  LANGUAGE: LambdaCase  [10 matches]
+-- module
+  5-9  Demo.Basic  [6 matches]
+```
+
+**The counts always sum to the file's total**, which is the whole point:
+
+```
+sum(items[].num_matches) == rg --count-matches -U <pattern> <file>
+```
+
+That holds because each item *accounts for* a byte range, and the ranges tile the
+file rather than covering most of it. An item's range runs from its own start to
+the next item's start; the first item starts at byte 0, so it owns the module
+haddock or license header above it, and the last runs to EOF. Items cover only
+90–94% of a typical source file and **10%** of a Markdown file, so counting
+strictly inside an item's own span would lose matches that are plainly in the
+file.
+
+The accounting range is derived, not stored: `Item::span` does not move, so
+`-x`, nesting and the line-number contract are unaffected. The trade-off, stated
+plainly: a nested item's parent accounts only for the bytes before its first
+child, so an `impl` counts its header and not the `fn` bodies beneath it — counts
+are attributed **by position, once**, which is what makes the total exact.
+
+Two details exist so the equality with `rg` is exact rather than approximate.
+`^`/`$` anchor per line (matching is multiline), and a zero-width match at
+exactly end-of-file is not counted, because `rg` treats `$` as "before a newline"
+and has no line after the last one. Both are pinned by tests that compare against
+`rg --count-matches` on every fixture, and by an oracle-free test that counts
+independently over the whole file — the latter also covers empty-matching
+patterns like `x*`, where the two tools disagree about where a zero-width match
+sits.
+
 Outputs:
 
 - `text` — the grouped report above.
@@ -324,6 +415,12 @@ Every constructor in a repo's data types:
 
 ```
 agr -k data,newtype --all-files src/ | grep constructors
+```
+
+Which items mention a token:
+
+```
+agr -s '\bdrift:' --all-files src/   # content, not labels
 ```
 
 Jump to the code behind the first error:
