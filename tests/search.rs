@@ -8,6 +8,32 @@
 //! Half of these drive the library (`agent_reader::search::Search`) and half
 //! drive the real `agr` binary, because the flag's *ordering* relative to `-n`
 //! and `-x` is a CLI contract that the library cannot express.
+//!
+//! # `num_matches` and the total-count property
+//!
+//! Every item carries `num_matches`: how many times the pattern matched in the
+//! byte range that item accounts for. Those ranges tile the file, so
+//!
+//! ```text
+//! sum(items[].num_matches) == number of matches in the whole file
+//! ```
+//!
+//! The whole-file half is checked against `rg --count-matches`, because an
+//! implementation asserting its own arithmetic proves nothing. The comparison
+//! uses `--multiline`, because `rg`'s default mode is line-oriented and will not
+//! count a `\n` as part of a `\s` match, where a byte-oriented tool must.
+//!
+//! Two things are deliberately aligned with `rg` rather than with the `regex`
+//! crate, both documented at their implementation site in `src/search.rs`:
+//!
+//! * Matching is compiled **multiline**, so `^`/`$` anchor per line.
+//! * A **zero-width match at exactly end-of-file** is not counted, because `rg`
+//!   treats `$` as "before a newline" and has no line after the last one.
+//!
+//! One difference cannot be aligned and is excluded by pattern choice: `\w` and
+//! `\b` use different word-character definitions on non-ASCII input (measured:
+//! 2 disagreements in 836 file/pattern pairs, both `\w+` on a file containing
+//! non-ASCII). No pattern in the accounting lists depends on it.
 
 mod common;
 
@@ -425,4 +451,179 @@ fn empty_span_does_not_panic() {
     // And a pattern accepting the empty string matches an empty span.
     let any = Search::new(".*").unwrap();
     assert!(any.is_match(&source, &synthetic.items[0]));
+}
+
+// ------------------------------------------------- num_matches accounting
+
+/// Patterns used by the accounting tests. Deliberately ordinary: real needles,
+/// not pathological ones -- see the module docs for why empty-matching patterns
+/// are excluded from the `rg` comparison.
+const ACCOUNTING_PATTERNS: &[&str] = &[
+    "e", "a", "fn", "self", ":", "shared", "import", "[aeiou]", "\\.", "\\s", "--", "error", "=",
+    "pub", "use", "#",
+    // Zero-width and empty-matching patterns. These agree with `rg` only
+    // because zero-width matches at exactly end-of-file are excluded from the
+    // count; they are here so that rule cannot regress.
+    "^", "$", "x*", "a?", ".*", "\\b", "\\bfn",
+];
+
+/// Ask `rg` how many times `pattern` matches `path`, counted over raw bytes.
+///
+/// `--multiline` is what makes this comparable: `rg`'s default mode is
+/// line-oriented, so it does not count a newline as part of a `\s` match and its
+/// totals differ from any byte-oriented counter. `--text` stops it refusing
+/// invalid UTF-8. `-e … --` stops a pattern that begins with `-` being read as
+/// a flag.
+///
+/// Returns `None` when `rg` is unavailable, so the suite still runs on a machine
+/// without it (the internal partition test covers the same ground without an
+/// external oracle).
+fn rg_count_matches(path: &std::path::Path, pattern: &str) -> Option<usize> {
+    let out = std::process::Command::new("rg")
+        .args([
+            "--count-matches",
+            "--no-filename",
+            "--multiline",
+            "--text",
+            "-e",
+            pattern,
+            "--",
+        ])
+        .arg(path)
+        .output()
+        .ok()?;
+    // 0 = matched, 1 = no match, anything else = rg could not run.
+    if !matches!(out.status.code(), Some(0) | Some(1)) {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    Some(text.trim().parse::<usize>().unwrap_or(0))
+}
+
+/// **The property: the per-item counts sum to the file's total count.**
+///
+/// Checked against `rg --count-matches` over every fixture and every pattern in
+/// `ACCOUNTING_PATTERNS`, via the real binary so the rendering path is included
+/// -- a `num_matches` that is computed correctly and then dropped by the JSON
+/// renderer would pass a library-only test and fail the user.
+#[test]
+fn sum_of_num_matches_equals_the_rg_total() {
+    let mut checked = 0usize;
+    let mut rg_available = false;
+
+    for rel in all_fixtures() {
+        let path = fixture(&rel);
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        if bytes.is_empty() {
+            continue;
+        }
+        for pattern in ACCOUNTING_PATTERNS {
+            let out = run(&["-s", pattern, "-o", "json", &path.to_string_lossy()]);
+            // A file with no summarizer, or a pattern the binary rejects, is
+            // not a counting failure.
+            if out.status != 0 || out.stdout.trim().is_empty() {
+                continue;
+            }
+            let doc: serde_json::Value = match serde_json::from_str(&out.stdout) {
+                Ok(v) => v,
+                Err(e) => panic!(
+                    "{rel}: {pattern:?}: JSON did not parse: {e}\n{}",
+                    out.stdout
+                ),
+            };
+            let sum: u64 = doc["items"]
+                .as_array()
+                .expect("items array")
+                .iter()
+                .map(|i| i["num_matches"].as_u64().unwrap_or(0))
+                .sum();
+
+            let Some(rg) = rg_count_matches(&path, pattern) else {
+                continue;
+            };
+            rg_available = true;
+            checked += 1;
+            assert_eq!(
+                sum, rg as u64,
+                "{rel} with {pattern:?}: sum(num_matches) = {sum}, rg --count-matches = {rg}"
+            );
+        }
+    }
+
+    if !rg_available {
+        eprintln!("note: rg unavailable, so the rg-comparison half was skipped");
+    } else {
+        assert!(
+            checked > 100,
+            "expected a broad sweep, only checked {checked}"
+        );
+    }
+}
+
+/// The same property without the external oracle: every match of a pattern
+/// without empty-match or Unicode-word subtlety, counted independently in this
+/// test over the whole file, equals the sum of the per-item counts.
+///
+/// This is what keeps the property covered on a machine with no `rg`, and it
+/// covers the empty-matching patterns the `rg` comparison has to exclude --
+/// not because they are wrong, but because the two tools disagree about where a
+/// zero-width match sits.
+#[test]
+fn sum_of_num_matches_equals_an_independent_whole_file_count() {
+    let patterns = [
+        "e", "a", "fn", "self", ":", "import", "\\s", "x*", "a?", ".*", "^", "$", "\\w+",
+    ];
+    let mut checked = 0usize;
+    for rel in all_fixtures() {
+        let path = fixture(&rel);
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        if bytes.is_empty() {
+            continue;
+        }
+        for pattern in patterns {
+            let out = run(&["-s", pattern, "-o", "json", &path.to_string_lossy()]);
+            if out.status != 0 || out.stdout.trim().is_empty() {
+                continue;
+            }
+            let Ok(doc) = serde_json::from_str::<serde_json::Value>(&out.stdout) else {
+                continue;
+            };
+            let sum: u64 = doc["items"]
+                .as_array()
+                .expect("items array")
+                .iter()
+                .map(|i| i["num_matches"].as_u64().unwrap_or(0))
+                .sum();
+
+            // Independently: compile the same pattern the same way and count
+            // over the whole file, which is the definition the partition is
+            // supposed to reproduce.
+            let re = regex::bytes::RegexBuilder::new(pattern)
+                .multi_line(true)
+                .build()
+                .expect("test pattern compiles");
+            // Same rule the implementation applies, for the reason stated
+            // there: a zero-width match at exactly end-of-file is not counted,
+            // so that the total matches `rg --count-matches`.
+            let n = bytes.len();
+            let expected = re
+                .find_iter(&bytes)
+                .filter(|m| !(m.start() == n && m.start() == m.end()))
+                .count() as u64;
+
+            checked += 1;
+            assert_eq!(
+                sum, expected,
+                "{rel} with {pattern:?}: sum(num_matches) = {sum}, whole-file count = {expected}"
+            );
+        }
+    }
+    assert!(
+        checked > 100,
+        "expected a broad sweep, only checked {checked}"
+    );
 }

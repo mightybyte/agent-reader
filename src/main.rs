@@ -242,6 +242,10 @@ fn run() -> Result<ExitCode> {
         // `-x` selection. Doing it after the cap would let `-n 2` hide the only
         // matching item and still report "no item matches" — the failure mode
         // the `-x`/`-n` ordering below exists to prevent.
+        //
+        // `retain` counts each item over its accounting range and keeps the
+        // items that matched, so counting and filtering can never disagree
+        // about which bytes belong to which item.
         if let Some(search) = &search {
             search.retain(&mut summary, &source);
         }

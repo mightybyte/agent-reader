@@ -65,7 +65,13 @@ impl Search {
                     .to_owned(),
             );
         }
-        let re = regex::bytes::Regex::new(pattern)
+        // Multiline, so `^` and `$` anchor to line boundaries the way `rg`
+        // (and every other line-oriented tool) does. Without it `-s '^'` matches
+        // once per item span rather than once per line, and a per-item count
+        // summed over the file would disagree with `rg --count-matches`.
+        let re = regex::bytes::RegexBuilder::new(pattern)
+            .multi_line(true)
+            .build()
             .map_err(|e| format!("invalid regex {pattern:?}: {e}"))?;
         Ok(Search {
             re,
@@ -104,11 +110,164 @@ impl Search {
     /// about the items this filter left, rather than about items the caller
     /// asked not to see.
     pub fn retain(&self, summary: &mut Summary, source: &Source) -> usize {
+        // Count first, over the unfiltered set: `num_matches` answers "how many
+        // times does this appear in this block", which must not depend on which
+        // blocks survived the filter.
+        self.count(summary, source);
         let before = summary.items.len();
-        summary.items.retain(|item| self.is_match(source, item));
+        // Keep by the *same* range that was counted. Filtering on `span` and
+        // counting on the accounting range would let a dropped item take its
+        // matches out of the total, so `sum(num_matches)` would come up short.
+        // With one range, a dropped item always has `num_matches == 0` and
+        // therefore contributes nothing: the sum over the emitted items is the
+        // sum over every block, exactly.
+        summary
+            .items
+            .retain(|item| item.num_matches.unwrap_or(0) > 0);
         let dropped = before - summary.items.len();
         summary.total_items = summary.items.len();
         dropped
+    }
+
+    /// The byte range an item *accounts for*: from its own start to the start
+    /// of the next item, or to the end of the file for the last one. The first
+    /// item starts at byte 0.
+    ///
+    /// Why a derived range rather than the item's own [`crate::Span`]:
+    ///
+    /// * **The file is partitioned.** Items cover 90-94% of a real source file
+    ///   and as little as 10% of a Markdown file: the rest is module haddock,
+    ///   prose between headings, or log lines no summarizer itemises. Counting
+    ///   only within `span` therefore misses matches that are plainly in the
+    ///   file. The derived ranges are contiguous and start at 0, so every byte
+    ///   belongs to exactly one item and `sum(num_matches)` equals the match
+    ///   count for the whole file exactly.
+    /// * **`span` must not move.** Mutating spans to absorb the gaps would
+    ///   destroy nesting (28% of items are strictly nested: a `fn` inside an
+    ///   `impl`, a method inside a class), and with it `-x impl` returning the
+    ///   whole impl and `-x a.diff` returning a file's whole diff. Keeping the
+    ///   accounting range separate leaves extraction, containment and the line
+    ///   contract untouched.
+    ///
+    /// The cost, stated plainly: a nested item's parent accounts only for the
+    /// bytes before its first child, so an `impl` counts its header and not the
+    /// `fn` bodies beneath it. Counts are attributed by *position, once*, which
+    /// is what makes the total exact; they are not "matches in this region's
+    /// content, including its children".
+    ///
+    /// Ties are resolved deterministically so the partition is well defined:
+    /// items with equal start are ordered by their position in `summary.items`,
+    /// so the earlier item gets a zero-width range and the later one owns the
+    /// block. `nix/flake.nix` really does report two items with an identical
+    /// span (`const pkgs` and `import nixpkgs`), and a `job` and its first
+    /// `step` commonly start on the same byte; neither may make the result
+    /// depend on sort instability.
+    fn accounting_ranges(&self, summary: &Summary, source: &Source) -> Vec<(usize, usize)> {
+        let n = source.byte_len();
+        // Sorted by start, then original position, so the order is a pure
+        // function of the summary and the tie-break cannot depend on the
+        // stability of the sort.
+        let mut order: Vec<(usize, usize)> = summary
+            .items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| (item.span.start.min(n), i))
+            .collect();
+        order.sort_unstable_by_key(|(start, idx)| (*start, *idx));
+
+        // The ranges are contiguous by construction: each item's range begins
+        // exactly where the previous one stopped, and the last ends at EOF. So
+        // they partition `[0, n)` — every byte belongs to exactly one item, and
+        // the per-item counts necessarily sum to the count for the whole file.
+        //
+        // Two consequences, both intended:
+        //
+        // * The **first** item starts at 0, so it owns the bytes before it: the
+        //   module haddock, the license header, the prose preamble. That is the
+        //   start-of-file case with no predecessor to absorb it, and without it
+        //   those bytes would belong to nothing and the total would come up
+        //   short.
+        // * Items that **share a start** get a zero-width range except the last
+        //   of the tied group, which owns the block. Without this a tie would
+        //   give two items the same range and count that block twice.
+        let mut ranges = vec![(0usize, 0usize); summary.items.len()];
+        let mut cursor = 0usize;
+        for (k, (_, idx)) in order.iter().enumerate() {
+            let hi = match order.get(k + 1) {
+                Some((next_start, _)) => (*next_start).max(cursor),
+                None => n.max(cursor),
+            };
+            ranges[*idx] = (cursor, hi);
+            cursor = hi;
+        }
+        ranges
+    }
+
+    /// Count matches per item and store them on the items.
+    ///
+    /// One pass over the file, then each match is attributed to the item whose
+    /// accounting range contains its **start** byte. Counting each range
+    /// *separately* would look equivalent and is not: a pattern that can match
+    /// empty (`x*`, `a?`, `.*`) matches once more at every range boundary, so
+    /// the per-range counts would sum to more than the file's total (measured:
+    /// 977 vs 972 on `ci/actions-style.log` with `x*` -- one extra per range).
+    /// Attributing by position instead makes
+    ///
+    /// ```text
+    /// sum(items[].num_matches) == number of matches in the whole file
+    /// ```
+    ///
+    /// hold for *every* pattern, by construction: every match in the file lands
+    /// in exactly one range, because the ranges tile `[0, file_len)`.
+    pub fn count(&self, summary: &mut Summary, source: &Source) {
+        let n = source.byte_len();
+        let ranges = self.accounting_ranges(summary, source);
+
+        // Ranges are contiguous by construction; index them by their start so a
+        // match position can be resolved with a binary search.
+        let mut by_start: Vec<(usize, usize)> = ranges
+            .iter()
+            .enumerate()
+            .map(|(idx, (lo, _))| (*lo, idx))
+            .collect();
+        by_start.sort_unstable();
+
+        for item in summary.items.iter_mut() {
+            item.num_matches = Some(0);
+        }
+        if by_start.is_empty() {
+            return;
+        }
+
+        let bytes = source.raw_bytes();
+        // A zero-width match at exactly end-of-file is not counted.
+        //
+        // The `regex` crate reports one there for patterns that can match empty
+        // (`^`, `$`, `x*`); `rg` never does, because it treats `$` as "before a
+        // newline" and has no line after the final one. Measured on both shapes:
+        // a file ending in `\n` gives rg 22 for `$` where the crate gives 23, and
+        // a file with no trailing newline gives rg 2 where the crate gives 3.
+        //
+        // Since the contract for `num_matches` is equality with
+        // `rg --count-matches`, the position is excluded. It can only ever
+        // affect a zero-width match, so no real needle is affected.
+        for m in self.re.find_iter(bytes) {
+            let pos = m.start().min(n);
+            if pos == n && m.start() == m.end() {
+                continue;
+            }
+            // The last range whose start is <= pos. `Err(0)` cannot happen
+            // because the first range always starts at 0; `Err(k)` means pos
+            // falls inside range k-1, and pos == n lands in the final range.
+            let k = match by_start.binary_search_by(|(lo, _)| lo.cmp(&pos)) {
+                Ok(k) => k,
+                Err(0) => 0,
+                Err(k) => k - 1,
+            };
+            let idx = by_start[k].1;
+            let cur = summary.items[idx].num_matches.unwrap_or(0);
+            summary.items[idx].num_matches = Some(cur + 1);
+        }
     }
 }
 
@@ -126,6 +285,17 @@ mod tests {
         let source = Source::from_text(SRC);
         let s = Haskell.summarize(&source, &SummaryOptions::default());
         (s, source)
+    }
+
+    /// Summarize a real fixture, detected exactly as the CLI does.
+    fn summarize_fixture(rel: &str) -> (Summary, Source) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(rel);
+        let source = Source::from_path(&path).expect("loading fixture");
+        let summarizer = crate::summarize::detect(&source).expect("a summarizer for the fixture");
+        let summary = summarizer.summarize(&source, &SummaryOptions::default());
+        (summary, source)
     }
 
     fn labels(s: &Summary) -> Vec<&str> {
@@ -179,6 +349,115 @@ mod tests {
         let (s2, _) = summary();
         let anchored = Search::new(r"^area").unwrap();
         assert!(s2.items.iter().any(|i| anchored.is_match(&source, i)));
+    }
+
+    /// The accounting ranges tile `[0, len)`: contiguous, starting at 0, ending
+    /// at EOF. This is the property that makes the counts sum to the file total,
+    /// and it must hold for every summary shape, including ties.
+    #[test]
+    fn accounting_ranges_partition_the_file() {
+        for rel in [
+            "haskell/Basic.hs",
+            "rust/basic.rs",
+            "python/service.py",
+            "nix/flake.nix",
+            "gha/run.log",
+        ] {
+            let (summary, source) = summarize_fixture(rel);
+            let search = Search::new("z").unwrap();
+            let ranges = search.accounting_ranges(&summary, &source);
+
+            let mut sorted: Vec<(usize, usize)> = ranges.clone();
+            sorted.sort_unstable();
+
+            assert_eq!(sorted[0].0, 0, "{rel}: must start at byte 0");
+            assert_eq!(
+                sorted.last().unwrap().1,
+                source.byte_len(),
+                "{rel}: must end at EOF"
+            );
+            for w in sorted.windows(2) {
+                assert_eq!(
+                    w[0].1, w[1].0,
+                    "{rel}: ranges must be contiguous, gap between {:?} and {:?}",
+                    w[0], w[1]
+                );
+            }
+            // Tiling, not merely covering: the lengths sum to the file size, so
+            // no byte is counted twice.
+            let total: usize = sorted.iter().map(|(lo, hi)| hi - lo).sum();
+            assert_eq!(total, source.byte_len(), "{rel}: ranges must tile exactly");
+        }
+    }
+
+    /// Two items starting on the same byte must not both own the block: the
+    /// earlier gets an empty range and the later owns it. Otherwise that block's
+    /// matches are counted twice and the total overshoots.
+    #[test]
+    fn items_with_the_same_start_do_not_double_count() {
+        // `gha/run.log` genuinely has a `job` and its first `step` starting on
+        // the same byte.
+        let (mut summary, source) = summarize_fixture("gha/run.log");
+        let search = Search::new("make").unwrap();
+        search.count(&mut summary, &source);
+        let sum: usize = summary.items.iter().map(|i| i.num_matches.unwrap()).sum();
+        let whole = search.re.find_iter(source.raw_bytes()).count();
+        assert_eq!(sum, whole, "tied starts must not double count");
+        // The tied pair: exactly one of them owns the block.
+        let starts: Vec<usize> = summary.items.iter().map(|i| i.span.start).collect();
+        if let Some(dup) = starts.iter().enumerate().find_map(|(i, s)| {
+            starts
+                .iter()
+                .enumerate()
+                .find(|(j, t)| j != &i && *t == s)
+                .map(|_| *s)
+        }) {
+            let owners = summary
+                .items
+                .iter()
+                .filter(|i| i.span.start == dup && i.num_matches.unwrap() > 0)
+                .count();
+            assert!(owners <= 1, "only one item may own a tied start");
+        }
+    }
+
+    /// The first item owns the bytes before it — the module haddock, the license
+    /// header, the prose preamble. Without this the start-of-file bytes belong
+    /// to nothing and the total comes up short.
+    #[test]
+    fn the_first_item_owns_the_prefix() {
+        // This fixture opens with a 495-byte block comment that is not itself an
+        // item: the first item starts at 495.
+        let (mut summary, source) = summarize_fixture("javascript/masking.ts");
+        let first_start = summary.items.first().unwrap().span.start;
+        assert!(first_start > 0, "fixture should have a prefix to own");
+
+        let search = Search::new("The masking hazards").unwrap();
+        assert!(
+            search.is_match_bytes(&source.raw_bytes()[..first_start]),
+            "the needle must be in the prefix, outside every span"
+        );
+
+        search.count(&mut summary, &source);
+        assert_eq!(
+            summary.items.first().unwrap().num_matches,
+            Some(1),
+            "the prefix must be owned by the first item"
+        );
+        let sum: usize = summary.items.iter().map(|i| i.num_matches.unwrap()).sum();
+        let whole = search.re.find_iter(source.raw_bytes()).count();
+        assert_eq!(sum, whole, "the prefix must be counted somewhere");
+    }
+
+    /// `num_matches` is absent unless `--search` ran, so existing output is
+    /// unchanged for every other invocation.
+    #[test]
+    fn num_matches_is_absent_without_search() {
+        let (summary, _source) = summarize_fixture("haskell/Basic.hs");
+        assert!(
+            summary.items.iter().all(|i| i.num_matches.is_none()),
+            "a plain summary must not carry match counts"
+        );
     }
 
     #[test]

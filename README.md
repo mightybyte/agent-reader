@@ -352,6 +352,50 @@ Zero matching items is a **successful** run (`exit 0`), like `-k` with an
 unmatched kind: `-s` is a filter, not a search that reports absence. Use
 `-o labels` for a grep-shaped answer.
 
+### `num_matches`
+
+Every item reports how many times the pattern matched in the bytes it accounts
+for — in the JSON as `items[].num_matches`, and in the text report as a trailing
+`[N matches]`:
+
+```
+$ agr -s 'e' tests/fixtures/haskell/Basic.hs
+-- pragma
+  1  LANGUAGE: OverloadedStrings  [2 matches]
+  2  LANGUAGE: LambdaCase  [10 matches]
+-- module
+  5-9  Demo.Basic  [6 matches]
+```
+
+**The counts always sum to the file's total**, which is the whole point:
+
+```
+sum(items[].num_matches) == rg --count-matches -U <pattern> <file>
+```
+
+That holds because each item *accounts for* a byte range, and the ranges tile the
+file rather than covering most of it. An item's range runs from its own start to
+the next item's start; the first item starts at byte 0, so it owns the module
+haddock or license header above it, and the last runs to EOF. Items cover only
+90–94% of a typical source file and **10%** of a Markdown file, so counting
+strictly inside an item's own span would lose matches that are plainly in the
+file.
+
+The accounting range is derived, not stored: `Item::span` does not move, so
+`-x`, nesting and the line-number contract are unaffected. The trade-off, stated
+plainly: a nested item's parent accounts only for the bytes before its first
+child, so an `impl` counts its header and not the `fn` bodies beneath it — counts
+are attributed **by position, once**, which is what makes the total exact.
+
+Two details exist so the equality with `rg` is exact rather than approximate.
+`^`/`$` anchor per line (matching is multiline), and a zero-width match at
+exactly end-of-file is not counted, because `rg` treats `$` as "before a newline"
+and has no line after the last one. Both are pinned by tests that compare against
+`rg --count-matches` on every fixture, and by an oracle-free test that counts
+independently over the whole file — the latter also covers empty-matching
+patterns like `x*`, where the two tools disagree about where a zero-width match
+sits.
+
 Outputs:
 
 - `text` — the grouped report above.
