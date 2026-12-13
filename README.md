@@ -260,7 +260,7 @@ agr [OPTIONS] <PATH>...
       --all-files          Include unknown extensions when walking
       --list-formats       Print formats and kinds
 
-  Log file options (ci-log, gha only):
+  Log file options ('ci-log' and 'gha' file types):
   -l, --log-level <L>      info | warning | error
       --failures-only      Keep only failures and the structure leading to them
 ```

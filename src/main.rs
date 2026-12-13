@@ -44,7 +44,7 @@ struct Cli {
     /// Meaningful only for log formats (ci-log, gha), the only formats that
     /// assign severities to their items. For other formats nothing is removed.
     #[arg(short = 'l', long, value_name = "LEVEL")]
-    #[arg(help_heading = "Log file options (ci-log, gha)")]
+    #[arg(help_heading = "Log file options ('ci-log' and 'gha' file types)")]
     log_level: Option<String>,
 
     /// Omit structural / low-signal items (log sections, summary notes,
