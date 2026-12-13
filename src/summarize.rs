@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::item::ItemKind;
 use crate::lang::{
-    ci, diff, gha, haskell, javascript, json, markdown, nix, python, rust, shell, text,
+    c, cpp, csharp, ci, dart, diff, gha, go, haskell, java, javascript, json, kotlin, lua, markdown, nix, php, python, r, ruby, rust, shell, sql, swift, text,
 };
 use crate::source::Source;
 use crate::Summary;
@@ -130,6 +130,19 @@ pub fn all() -> Vec<Box<dyn Summarize>> {
         Box::new(markdown::Markdown),
         Box::new(json::Json),
         Box::new(shell::Shell),
+        Box::new(java::Java),
+        Box::new(c::C),
+        Box::new(cpp::Cpp),
+        Box::new(csharp::CSharp),
+        Box::new(sql::Sql),
+        Box::new(php::Php),
+        Box::new(go::Go),
+        Box::new(kotlin::Kotlin),
+        Box::new(lua::Lua),
+        Box::new(r::RLang),
+        Box::new(ruby::Ruby),
+        Box::new(swift::Swift),
+        Box::new(dart::Dart),
         Box::new(text::Text),
     ]
 }
@@ -167,7 +180,7 @@ pub fn detect(source: &Source) -> Option<Box<dyn Summarize>> {
 }
 
 /// Extensions that identify a format without inspecting the content.
-fn detect_by_exact_path(path: &Path) -> Option<Box<dyn Summarize>> {
+pub fn detect_by_exact_path(path: &Path) -> Option<Box<dyn Summarize>> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())?
@@ -197,6 +210,19 @@ fn detect_by_exact_path(path: &Path) -> Option<Box<dyn Summarize>> {
         // script is decided by its shebang, which is what `detect_by_content`
         // reads (see `shell::looks_like_shell`).
         "sh" | "bash" | "zsh" | "ksh" | "ash" | "bats" => Some(Box::new(shell::Shell)),
+        "java" => Some(Box::new(java::Java)),
+        "c" | "h" => Some(Box::new(c::C)),
+        "cpp" | "cxx" | "cc" | "hpp" | "hxx" | "hh" => Some(Box::new(cpp::Cpp)),
+        "cs" => Some(Box::new(csharp::CSharp)),
+        "sql" => Some(Box::new(sql::Sql)),
+        "php" => Some(Box::new(php::Php)),
+        "go" => Some(Box::new(go::Go)),
+        "kt" | "kts" => Some(Box::new(kotlin::Kotlin)),
+        "lua" => Some(Box::new(lua::Lua)),
+        "r" | "R" => Some(Box::new(r::RLang)),
+        "rb" => Some(Box::new(ruby::Ruby)),
+        "swift" => Some(Box::new(swift::Swift)),
+        "dart" => Some(Box::new(dart::Dart)),
         _ => None,
     }
 }
@@ -231,6 +257,19 @@ pub fn detect_by_path(path: &Path) -> Option<Box<dyn Summarize>> {
         "nix" => Some(Box::new(nix::Nix)),
         "gha" => Some(Box::new(gha::GithubActions)),
         "sh" | "bash" | "zsh" | "ksh" | "ash" | "bats" => Some(Box::new(shell::Shell)),
+        "java" => Some(Box::new(java::Java)),
+        "c" | "h" => Some(Box::new(c::C)),
+        "cpp" | "cxx" | "cc" | "hpp" | "hxx" | "hh" => Some(Box::new(cpp::Cpp)),
+        "cs" => Some(Box::new(csharp::CSharp)),
+        "sql" => Some(Box::new(sql::Sql)),
+        "php" => Some(Box::new(php::Php)),
+        "go" => Some(Box::new(go::Go)),
+        "kt" | "kts" => Some(Box::new(kotlin::Kotlin)),
+        "lua" => Some(Box::new(lua::Lua)),
+        "r" | "R" => Some(Box::new(r::RLang)),
+        "rb" => Some(Box::new(ruby::Ruby)),
+        "swift" => Some(Box::new(swift::Swift)),
+        "dart" => Some(Box::new(dart::Dart)),
         _ => None,
     }
 }

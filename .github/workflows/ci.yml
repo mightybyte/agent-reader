@@ -41,6 +41,21 @@ jobs:
           rustc --version
           cargo --version
 
+      # The suite validates `-s` match counts against `rg --count-matches` as an
+      # independent oracle. Neither runner image ships ripgrep, so without this
+      # the comparisons would be skipped and the property would go unchecked.
+      # Ubuntu has it in apt; macOS has it in Homebrew, which the image
+      # pre-installs (just not on PATH).
+      - name: Install ripgrep
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ripgrep
+          else
+            brew install ripgrep
+          fi
+          rg --version
+
       # Built separately from the test run so a compile error is reported as a
       # compile error rather than as N mysteriously missing test binaries.
       - name: Build
@@ -86,6 +101,12 @@ jobs:
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@e69b7c43b3048e1a85079189804787fb0c941f13 # cargo-llvm-cov
+
+      # Same reason as the `test` job: the `rg` oracle must be present, or the
+      # match-count comparisons skip themselves and the numbers below describe a
+      # smaller suite than the one that is supposed to run.
+      - name: Install ripgrep
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep && rg --version
 
       # Runs the whole suite under `-C instrument-coverage` and writes an lcov
       # tracefile, which is what Codecov, Coveralls, VS Code's Coverage Gutters
