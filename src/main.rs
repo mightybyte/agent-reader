@@ -62,7 +62,7 @@ struct Cli {
     /// Log formats only (ci-log, gha): they are the only formats that
     /// produce failures. For other formats everything is kept.
     #[arg(long, alias = "failures")]
-    #[arg(help_heading = "Log file options (ci-log, gha)")]
+    #[arg(help_heading = "Log file options ('ci-log' and 'gha' file types)")]
     failures_only: bool,
 
     /// Print the exact file bytes for the matching item(s) instead of a
