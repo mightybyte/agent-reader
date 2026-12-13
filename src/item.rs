@@ -57,6 +57,16 @@ pub enum ItemKind {
     Export,
     /// An ambient `declare …` statement.
     Declare,
+    // Nix
+    /// A Nix attribute: `name = value;`, or a dotted path
+    /// `inputs.nixpkgs.url = …` flattened into one label.
+    ///
+    /// One kind for Nix's declarations, because Nix has exactly one: an
+    /// attribute. A `let` binding is reported as [`ItemKind::Variable`] (its
+    /// nearest existing relative — a named local) and an `import ./x.nix`
+    /// include as [`ItemKind::Import`], so no other kind has to be invented for
+    /// a construct the crate already has a vocabulary for.
+    Attr,
     // Rust
     /// `struct Foo { … }`
     Struct,
@@ -158,6 +168,7 @@ impl ItemKind {
         ItemKind::Namespace,
         ItemKind::Export,
         ItemKind::Declare,
+        ItemKind::Attr,
         ItemKind::Struct,
         ItemKind::Impl,
         ItemKind::Trait,
@@ -215,6 +226,7 @@ impl ItemKind {
             ItemKind::Namespace => "namespace",
             ItemKind::Export => "export",
             ItemKind::Declare => "declare",
+            ItemKind::Attr => "attr",
             ItemKind::Struct => "struct",
             ItemKind::Impl => "impl",
             ItemKind::Trait => "trait",
@@ -300,6 +312,9 @@ impl ItemKind {
             ItemKind::Main => 21,
             ItemKind::Doc => 9,
             ItemKind::Variable => 28,
+            // Nix: an attribute is the file's structure, so it ranks with the
+            // declaration kinds.
+            ItemKind::Attr => 13,
             // A diff is its own structure: which files changed, then how much
             // changed in each. Ranked above the declaration kinds because the
             // file list is the diff's table of contents.

@@ -670,6 +670,27 @@ Acceptance: on `flake.nix`, the items are the top-level attributes
 fragments of their bodies; and `-k attr outputs` extracts the full `outputs`
 value including its nested `let`.
 
+**Status: done.** `src/lang/nix.rs` + `Mask::nix` in `src/scan.rs`.
+
+Two things the measurements changed from the plan above:
+
+- **"Shallowest attribute indent" is the outermost attribute *set*.** Measuring a
+  column would be a second guess on top of the first: two siblings written at
+  different indents (`{ a = 1;\n    b = 2; }`) are siblings either way, and the
+  set boundary is exact. The indent was a proxy for the set.
+- **The body is an expression, not a literal set.** The measured shape is not
+  `outputs = { … };` so much as `{ args }: stdenv.mkDerivation { … }`. Handling
+  only a literal body left **77.3% of 43,257 real `.nix` files with a signature
+  and nothing else**; reporting the first attribute set the body expression
+  produces took that to **3.8%**, with density inside the ≤12.5 budget at 9.1
+  items per 100 lines (median 10.2).
+
+One level of a nested set is flattened (`inputs = { nixpkgs.url = …; }` yields
+`inputs.nixpkgs.url` as well as `inputs`), because both names are in the
+specification. A set reached through a function or a `let` is a produced value
+rather than a deeper path, so its attributes keep their own names —
+`packages.default`, not `outputs.packages.default`.
+
 ### Phase 9+ — the rest, in this order
 
 | lang | reads | files | why here |

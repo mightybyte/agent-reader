@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::item::ItemKind;
 use crate::lang::{
-    ci, diff, gha, haskell, javascript, json, markdown, python, rust, shell, text,
+    ci, diff, gha, haskell, javascript, json, markdown, nix, python, rust, shell, text,
 };
 use crate::source::Source;
 use crate::Summary;
@@ -124,6 +124,7 @@ pub fn all() -> Vec<Box<dyn Summarize>> {
         Box::new(ci::CiLog),
         Box::new(diff::Diff),
         Box::new(javascript::JavaScript),
+        Box::new(nix::Nix),
         Box::new(python::Python),
         Box::new(rust::Rust),
         Box::new(markdown::Markdown),
@@ -185,6 +186,7 @@ fn detect_by_exact_path(path: &Path) -> Option<Box<dyn Summarize>> {
         "diff" | "patch" => Some(Box::new(diff::Diff)),
         "py" | "pyi" | "pyw" => Some(Box::new(python::Python)),
         "rs" => Some(Box::new(rust::Rust)),
+        "nix" => Some(Box::new(nix::Nix)),
         "gha" => Some(Box::new(gha::GithubActions)),
         // `.json` claims the file whatever its content, and `jsonl`/`ndjson`
         // name their shape outright. A `.json` that does not parse is exactly
@@ -226,6 +228,7 @@ pub fn detect_by_path(path: &Path) -> Option<Box<dyn Summarize>> {
         // Listed here as well as in `detect_by_exact_path` so a directory walk
         // keeps `.json` files instead of dropping them for having no summarizer.
         "json" | "jsonl" | "ndjson" => Some(Box::new(json::Json)),
+        "nix" => Some(Box::new(nix::Nix)),
         "gha" => Some(Box::new(gha::GithubActions)),
         "sh" | "bash" | "zsh" | "ksh" | "ash" | "bats" => Some(Box::new(shell::Shell)),
         _ => None,

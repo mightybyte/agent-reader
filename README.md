@@ -51,6 +51,7 @@ ci.log (ci-log) 545210 lines, 5 items
 | `gha-job` | content: `##[group]` steps + Actions framing, no run header | failed steps, errors, warnings, failures |
 | `ci-log` | `.log`, `.out`, `.txt`, content | errors, warnings, test failures, sections, notes |
 | `javascript` | `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts` | interfaces, type aliases, enums, classes and their methods, functions, module-level `const`/`let`/`var`, namespaces, ambient `declare` blocks, `export` re-exports, the import block |
+| `nix` | `.nix` | attributes of the file's attribute set (dotted paths flattened, `extras.attr` holding the path), `let` bindings as `const` nested under the attribute that owns them, `inherit` runs as `attr` with `extras.inherit`, `import ./x.nix` as `import`, the file-level argument set folded into the first item |
 | `python` | `.py`, `.pyi`, `.pyw` | the module and class docstrings, functions (`def` and `async def`), classes and their methods, module-level `CONSTANT =`, the import block, the `if __name__ == "__main__":` guard |
 | `rust` | `.rs` | `use` (grouped), `mod`, `struct`, `enum`, `trait`, `impl` with the trait/type in the label, `fn`, `type`, `const`, `static`, `macro_rules!`, with attributes and doc comments folded into the item they annotate and `fn`s nested under their `impl` |
 | `markdown` | `.md`, `.markdown`, `.mdx`, content | headings |
@@ -498,6 +499,77 @@ A missing-import error in a shared header appears once per translation unit:
 `repeats`. The count is more informative than the repetition, and nothing is
 lost.
 
+### Nix has no column-0 declaration
+
+The fallback's model is "a declaration starts at column 0". Nix has none: a file
+is one expression and every attribute is indented inside it. Measured on 279 real
+files, the median file has **6 attributes at its shallowest indent and 1 `let`
+block**, and **zero files have a usable column-0 attribute** — so blank-line
+segmentation does not merely mis-tune on Nix, it has no signal to tune. It
+segments on incidental blank lines *inside* attribute values.
+
+So `nix` walks the attribute sets themselves. The outer set's attributes are the
+items; the "shallowest attribute indent" is realised as the *outermost set*
+rather than as a measured column, because two siblings written at different
+indents are siblings either way.
+
+| shape | reported as |
+| --- | --- |
+| `description = "…";` | `attr` `description` |
+| `inputs.nixpkgs.url = "…";` | `attr` `inputs.nixpkgs.url` (the path flattened) |
+| `inputs = { nixpkgs.url = "…"; }` | the same, one level in |
+| `outputs = { self }: let … in { … };` | `attr` `outputs`, with its `let` bindings (`const`) and its result set's attributes nested one level in |
+| `inherit a b;` | `attr` with `extras.inherit = true`, consecutive lines grouped into one item and labelled `a, b` |
+| `import ./x.nix` | `import`, labelled `./x.nix` |
+| `{ config, pkgs, ... }:` at the head | folded into the item that follows, as a Haskell signature folds into its definition |
+
+Nix needs **one** new item kind. It is the only language in the tool where the
+declaration form is uniform — there is exactly one: an attribute. So `attr` is
+the one addition to [`ItemKind`], and everything else is reported through the
+vocabulary that already exists: a `let` binding is a `const` (its nearest
+relative: a named local), an `import ./x.nix` is an `import` (which is what it
+meant already), and an `inherit` is an `attr` carrying `extras.inherit = true`.
+A `let` binding therefore prints under `-- const`; that is a small cosmetic
+mismatch and is noted here rather than fixed by renaming a kind the TypeScript
+summarizer already ships under.
+
+Two further decisions worth stating because the alternative looks reasonable:
+
+- **A nested set is one item plus its members, not both.** `inputs = { … }` keeps
+  its own item *and* the flattened `inputs.*` children, because the issue names
+  both. A set reached through a function or a `let` is a *produced* value, so its
+  attributes are reported with their own names (`packages.default`, not
+  `outputs.packages.default`): that is the flake's spelling, and a NixOS option
+  is `environment.…` rather than `config.environment.…`.
+- **The body expression is scanned, not only a literal set.** Most real files are
+  `{ args }: stdenv.mkDerivation { … }`, an argument set followed by a call whose
+  result is the attrset. Handling only a literal body left **77.3%** of 43,257
+  real files with a signature and nothing else.
+
+### `''…''` is not delimited by its own characters
+
+The Nix-specific masking trap. Inside a `''…''` string:
+
+| sequence | meaning |
+| --- | --- |
+| `''${` | an **escaped** `${` — literal text, not an interpolation |
+| `'''` | an escaped `'` |
+| `''\X` | an escape for any other character `X` |
+| `''` other | the end of the string |
+
+A scanner that treats `''` as a plain delimiter ends the string at the first
+escaped quote and then reads the rest of the script as Nix code. This is not
+hypothetical: an `installPhase = ''…''` *is* shell, so every `#` in it is string
+content, and reading those as Nix comments blanks the lines after them — or, with
+the roles reversed, a `foo = bar` inside the script becomes an attribute. 97 of
+294 `.nix` files in one corpus contain a `''` string, and `seal-harness`'s own
+`flake.nix` has a `#`-commented `installPhase`.
+
+`"…"` needs the same care for a plainer reason: `${…}` inside a double-quoted
+string is an arbitrary expression, which may itself contain a `"`. Interpolation
+braces are left in the masked text so a bracket-depth scan counts the pair, and a
+`;` inside `"${ let a = 1; in a }"` cannot look like the end of the attribute.
+
 ### Severity beats prose
 
 Structured logs say their severity explicitly — katip's `[Error]`, logfmt's
@@ -837,6 +909,16 @@ Beyond unit tests, the summarizers were run against real corpora:
   misdetected as Markdown** by the `#`-comment heuristic, and the `python`
   summarizer now claims them by extension before sniffing runs.
 
+- **43,257 real Nix files** (the nixpkgs tree from `/nix/store`, plus other
+  flakes), 4.46 M lines, through `cargo run --example invariants`: zero span
+  violations. Bugs that run caught, all now covered by tests: an empty quoted
+  name (`"" = { … };`) produced an unselectable empty label; a comment between
+  two arguments put a newline in a signature label; `pkgs ? import nixpkgs { … }`
+  put a multi-line default value there too; and
+  `callPackage (import ./common-meson.nix ({ inherit lib; } // args)) { … }` put
+  an include and an `inherit` on one line whose line-aligned spans partially
+  overlapped.
+
 Extraction was verified byte-identical to `sed -n 'A,Bp'` on unicode files, and
 constructor extraction was verified independently: across 5305 real `data`/
 `newtype` declarations, every reported constructor appears in its own
@@ -918,6 +1000,7 @@ src/
     diff.rs       unified diff / patch: files and hunks
     haskell.rs    top-level declarations
     javascript.rs TypeScript / JavaScript declarations
+    nix.rs        Nix attributes, let bindings, inherits and includes
     python.rs     Python declarations
     rust.rs       Rust items, with fns nested under their impl
     gha.rs        GitHub Actions run / job logs
