@@ -11,6 +11,20 @@
 
 use crate::source::Span;
 
+/// One comment the masker blanked.
+///
+/// Recorded because a doc comment is blanked like any other comment but belongs
+/// to the item *below* it, and a summarizer folding doc comments into their item
+/// cannot recover the positions from spaces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Comment {
+    /// The comment's bytes, delimiter included.
+    pub span: Span,
+    /// True for `//!` and `/*!`, which document the enclosing module or block
+    /// rather than the item that follows.
+    pub inner: bool,
+}
+
 /// Text with comments and string/char literals replaced by spaces.
 #[derive(Debug)]
 pub struct Mask {
@@ -23,6 +37,13 @@ pub struct Mask {
     /// erased. Recording the spans lets a summarizer read the original bytes
     /// back without re-scanning.
     literals: Vec<Span>,
+    /// Every comment the masker blanked, in file order.
+    ///
+    /// A doc comment is blanked like any other, but it belongs to the item
+    /// *below* it. A summarizer folding doc comments into their item therefore
+    /// needs the positions back, and spaces cannot give them. Only the Rust
+    /// masker fills this; every other format leaves it empty.
+    comments: Vec<Comment>,
 }
 
 impl Mask {
@@ -37,10 +58,17 @@ impl Mask {
 
     /// Spans of every string literal, in file order.
     ///
-    /// Only the summarizers that record literal spans (JavaScript/TypeScript)
-    /// fill this; Haskell and the no-op mask leave it empty.
+    /// Only the summarizers that record literal spans (JavaScript/TypeScript and
+    /// Python) fill this; Haskell and the no-op mask leave it empty.
     pub fn literals(&self) -> &[Span] {
         &self.literals
+    }
+
+    /// Every comment the masker blanked, in file order.
+    ///
+    /// Only the Rust masker fills this; every other format leaves it empty.
+    pub fn comments(&self) -> &[Comment] {
+        &self.comments
     }
 
     /// Build a mask for Haskell source.
@@ -148,6 +176,7 @@ impl Mask {
                 .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
             pragmas,
             literals: Vec::new(),
+            comments: Vec::new(),
         }
     }
 
@@ -157,12 +186,23 @@ impl Mask {
             masked: text.to_owned(),
             pragmas: Vec::new(),
             literals: Vec::new(),
+            comments: Vec::new(),
         }
     }
 
     /// Mask for JavaScript and TypeScript, optionally with JSX.
     pub fn javascript(text: &str, jsx: bool) -> Mask {
         javascript_mask(text, jsx)
+    }
+
+    /// Mask for Rust source.
+    pub fn rust(text: &str) -> Mask {
+        rust_mask(text)
+    }
+
+    /// Mask for Python source.
+    pub fn python(text: &str) -> Mask {
+        python_mask(text)
     }
 }
 
@@ -188,6 +228,124 @@ pub fn is_symbol_char(c: char) -> bool {
 /// True if `s` is a non-empty run of operator symbols.
 pub fn is_symbol(s: &str) -> bool {
     !s.is_empty() && s.chars().all(is_symbol_char)
+}
+
+// ---- Python masking ----
+
+/// True if `prefix` is one of Python's string-literal prefixes.
+///
+/// `f` and `F` are here because an f-string is still a string literal to a
+/// structural scanner: the substitution inside it is an expression, not a place
+/// a declaration can begin, so masking the whole literal is right — the same
+/// call the JavaScript masker makes for a template literal.
+fn is_string_prefix(prefix: &[u8]) -> bool {
+    !prefix.is_empty() && prefix.len() <= 2 && prefix.iter().all(|b| b"bBrRuUfFtT".contains(b))
+}
+
+/// Mask for Python source.
+///
+/// Three rules, each of which exists because the obvious version is wrong:
+///
+/// * **`#` is a comment only where Python says it is** — outside a string. That
+///   is simpler than shell (`"$#args"` needs a word-start test) because Python
+///   has no unquoted `#`.
+/// * **`"""` and `'''` are one literal, however many lines they span.** A
+///   docstring full of `def example():` lines at column 0 must not become
+///   declarations, which is the whole reason masking exists here.
+/// * **A quote that does not close on its line is not a string.** A stray
+///   apostrophe must not blank the rest of the file, so a single-quoted literal
+///   ends at the newline.
+///
+/// Literal spans are recorded, because the summarizer needs two things the mask
+/// removes: the text of `__main__` in an `if` guard, and the *boundaries* of
+/// multi-line literals — a line inside a string is not a dedent, whatever its
+/// indentation looks like.
+fn python_mask(text: &str) -> Mask {
+    let src = text.as_bytes();
+    let n = src.len();
+    let mut out = src.to_vec();
+    let mut literals: Vec<Span> = Vec::new();
+    let mut i = 0;
+
+    while i < n {
+        match src[i] {
+            b'#' => {
+                let start = i;
+                while i < n && src[i] != b'\n' {
+                    i += 1;
+                }
+                blank(&mut out, start, i);
+            }
+            c if c == b'\'' || c == b'"' => {
+                let end = python_string_end(src, i);
+                if end > i {
+                    blank(&mut out, i, end);
+                    literals.push(Span::new(i, end));
+                }
+                i = end;
+            }
+            c if is_ident_start(c) => {
+                // A run of word characters may be a string prefix: `r'…'`,
+                // `f"…"`, `rb'…'`. Only a prefix, so the identifier must be
+                // immediately followed by the quote — `print(x)` is not one.
+                let start = i;
+                let mut j = i;
+                while j < n && is_ident_byte(src[j]) {
+                    j += 1;
+                }
+                if j < n && (src[j] == b'\'' || src[j] == b'"') && is_string_prefix(&src[start..j])
+                {
+                    let end = python_string_end(src, j);
+                    blank(&mut out, start, end);
+                    literals.push(Span::new(start, end));
+                    i = end;
+                } else {
+                    i = j;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+
+    Mask {
+        masked: String::from_utf8_lossy(&out).into_owned(),
+        pragmas: Vec::new(),
+        literals,
+        comments: Vec::new(),
+    }
+}
+
+/// End offset of the Python string literal whose opening quote is at `open`.
+///
+/// The opening quote run decides the delimiter: three make a literal that may
+/// span lines, one makes a literal that may not. A single-quoted literal that
+/// reaches a newline ends *before* it — the quote was punctuation, not a
+/// literal — so the newline survives and scanning resumes there.
+fn python_string_end(src: &[u8], open: usize) -> usize {
+    let n = src.len();
+    let quote = src[open];
+    let triple = open + 2 < n && src[open + 1] == quote && src[open + 2] == quote;
+    let mut j = if triple { open + 3 } else { open + 1 };
+
+    while j < n {
+        match src[j] {
+            b'\\' => j = (j + 2).min(n),
+            c if c == quote => {
+                if !triple {
+                    return j + 1;
+                }
+                if j + 2 < n && src[j + 1] == quote && src[j + 2] == quote {
+                    return j + 3;
+                }
+                j += 1;
+            }
+            // An unterminated single-quoted literal stops at the newline; a
+            // triple-quoted one is *supposed* to cross them.
+            b'\n' if !triple => return j,
+            _ => j += 1,
+        }
+    }
+    n
 }
 
 /// Find the first occurrence of any target string at bracket depth 0.
@@ -625,6 +783,7 @@ fn javascript_mask(text: &str, jsx: bool) -> Mask {
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
         pragmas: Vec::new(),
         literals,
+        comments: Vec::new(),
     }
 }
 
@@ -795,6 +954,10 @@ fn is_ident_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80
 }
 
+fn is_ident_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_' || b >= 0x80
+}
+
 fn is_tag_name_start(b: u8) -> bool {
     b.is_ascii_alphabetic() || b == b'_' || b == b'$' || b >= 0x80
 }
@@ -819,9 +982,414 @@ fn unblank(out: &mut [u8], src: &[u8], start: usize, end: usize) {
     }
 }
 
+// ---- Rust masking ----
+
+/// Mask for Rust source: `//`, nested `/* */`, strings, raw strings, and the
+/// char-literal / lifetime ambiguity.
+///
+/// Rust is lexically gentler than C in one respect and harder in three:
+///
+/// * **Block comments nest.** `/* a /* b */ c */` is one comment, unlike C. A
+///   non-nesting scanner stops at the inner `*/` and then reads ` c */` as
+///   code, which is exactly where a doc example like `impl Foo for Bar` lives.
+/// * **Raw strings have a hash count.** `r"…"` ends at the next `"`, but
+///   `r#"…"#` ends only at `"#`, and `br##"…"##` at `"##`. Treating `r#"` as a
+///   plain string ends the literal at the first `"` inside it, which in practice
+///   is the first doc example's quote — after which the remainder is scanned as
+///   code. And the count is not always non-zero: `r#"…"#` and `r"…"` are
+///   different literals, so the count has to be *read*, not assumed.
+/// * **`'` is a char literal or a lifetime.** `'a'` is a literal and is
+///   blanked; `'a` in `&'a str` is a lifetime and must survive. This is the same
+///   trap class as Haskell primes, and it is solved the same way: look for the
+///   closing quote before deciding. A lifetime has no `'` two bytes on, so
+///   `&'a str` and `Foo<'_>` cannot be mistaken for literals — while `'a'`,
+///   `'\n'` and `'🙂'` all can.
+///
+/// Nothing else is special-cased. Generic parameters (`Vec<Option<T>>`) and
+/// comparison operators both stay in the masked text and are told apart by the
+/// summarizer, which has the declaration grammar needed to do it. Blanking is
+/// the unrecoverable direction: a `>` inside a blanked region cannot be counted.
+fn rust_mask(text: &str) -> Mask {
+    let src = text.as_bytes();
+    let n = src.len();
+    let mut out = src.to_vec();
+    let mut literals: Vec<Span> = Vec::new();
+    let mut comments: Vec<Comment> = Vec::new();
+    let mut i = 0usize;
+
+    while i < n {
+        // A literal prefix (`r`, `b`, `c`, `br`) is only a prefix at a token
+        // boundary, which `rust_literal_at` checks. A bare `'` never is one.
+        if let Some((start, end, kind)) = rust_literal_at(src, i) {
+            blank(&mut out, start, end);
+            literals.push(Span::new(start, end));
+            debug_assert!(matches!(kind, RustLiteral::Quoted | RustLiteral::Raw));
+            i = end.max(i + 1);
+            continue;
+        }
+        match src[i] {
+            b'/' if i + 1 < n && src[i + 1] == b'/' => {
+                let start = i;
+                while i < n && src[i] != b'\n' {
+                    i += 1;
+                }
+                comments.push(Comment {
+                    span: Span::new(start, i),
+                    inner: src.get(start + 2) == Some(&b'!'),
+                });
+                blank(&mut out, start, i);
+            }
+            b'/' if i + 1 < n && src[i + 1] == b'*' => {
+                // Nested: `/* /* */ */` is one comment. The depth count is the
+                // whole difference from C, and getting it wrong leaves the tail
+                // of a commented-out doc example being scanned as code.
+                let start = i;
+                let mut depth = 1usize;
+                i += 2;
+                while i < n {
+                    if src[i] == b'/' && i + 1 < n && src[i + 1] == b'*' {
+                        depth += 1;
+                        i += 2;
+                    } else if src[i] == b'*' && i + 1 < n && src[i + 1] == b'/' {
+                        depth -= 1;
+                        i += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+                comments.push(Comment {
+                    span: Span::new(start, i),
+                    inner: src.get(start + 2) == Some(&b'!'),
+                });
+                blank(&mut out, start, i);
+            }
+            b'\'' => match rust_char_end(src, i) {
+                Some(end) => {
+                    blank(&mut out, i, end);
+                    i = end;
+                }
+                // A lifetime or a loop label: real code, kept.
+                None => i += 1,
+            },
+            _ => i += 1,
+        }
+    }
+
+    literals.sort();
+    Mask {
+        masked: String::from_utf8(out)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+        pragmas: Vec::new(),
+        literals,
+        comments,
+    }
+}
+
+/// Which flavour of literal a Rust span is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum RustLiteral {
+    /// `"…"` and its `b` / `c` prefixed forms.
+    Quoted,
+    /// `r"…"`, `r#"…"#`, `br##"…"##`.
+    Raw,
+}
+
+/// The string literal starting at `i`, if one does.
+///
+/// Returns the span and its flavour. The prefix recognition is the load-bearing
+/// part: `r"#"` is a raw string whose hash count is *zero*, so it ends at the
+/// next `"` — a scanner that saw `r#` and demanded `"#` would blank the rest of
+/// the file.
+fn rust_literal_at(src: &[u8], i: usize) -> Option<(usize, usize, RustLiteral)> {
+    let n = src.len();
+    // A prefix only counts at a token boundary: `attr`, `char` and `bytes` all
+    // contain the prefix letters, and none of them opens a literal.
+    if i > 0 && is_ident_byte(src[i - 1]) {
+        return None;
+    }
+    let mut j = i;
+    match src.get(j) {
+        Some(b'b') | Some(b'c') => match src.get(j + 1) {
+            // `br"…"` / `cr"…"` continue into the raw path below.
+            Some(b'r') => j += 1,
+            // `b"…"` / `c"…"` are ordinary quoted strings.
+            Some(b'"') => j += 1,
+            // `b'a'` is a byte literal, which the char path owns; anything else
+            // is just an identifier beginning with `b` or `c`.
+            _ => return None,
+        },
+        _ => {}
+    }
+
+    if src.get(j) == Some(&b'r') {
+        let mut k = j + 1;
+        // The hash count decides the terminator, so it is read, not assumed.
+        let mut hashes = 0usize;
+        while src.get(k) == Some(&b'#') {
+            hashes += 1;
+            k += 1;
+        }
+        if src.get(k) != Some(&b'"') {
+            // Not a raw string after all: `r`, `r#ty`, a lone `br` at the end of
+            // a token.
+            return None;
+        }
+        let body = k + 1;
+        let mut p = body;
+        let mut resync: Option<usize> = None;
+        while p < n {
+            if src[p] == b'\n' && resync.is_none() && rust_resync(src, p + 1) {
+                resync = Some(p);
+            }
+            if src[p] != b'"' {
+                p += 1;
+                continue;
+            }
+            let mut h = 0usize;
+            while h < hashes && src.get(p + 1 + h) == Some(&b'#') {
+                h += 1;
+            }
+            if h == hashes {
+                return Some((i, p + 1 + hashes, RustLiteral::Raw));
+            }
+            // Too few hashes: this `"` is content, not the terminator.
+            p += 1 + h;
+        }
+        // Unterminated. A raw string may legally contain newlines, so the only
+        // recovery point is the first column-0 declaration; see [`rust_resync`]
+        // and [`rust_quoted`] for why that point is a fallback rather than a
+        // stop condition.
+        return Some((i, resync.unwrap_or(n), RustLiteral::Raw));
+    }
+
+    if src.get(j) != Some(&b'"') {
+        return None;
+    }
+    let mut p = j + 1;
+    let mut resync: Option<usize> = None;
+    while p < n {
+        match src[p] {
+            b'\\' => p = (p + 2).min(n),
+            b'"' => return Some((i, p + 1, RustLiteral::Quoted)),
+            // A Rust string may contain newlines — SQL, JSON fixtures, and a
+            // test's expected output all do — so a newline never ends one. But a
+            // column-0 declaration keyword is where an *unterminated* string
+            // should stop, so the first such line is remembered and used only if
+            // the literal never closes. See [`rust_resync`].
+            b'\n' if resync.is_none() && rust_resync(src, p + 1) => {
+                resync = Some(p);
+                p += 1;
+            }
+            _ => p += 1,
+        }
+    }
+    Some((i, resync.unwrap_or(n), RustLiteral::Quoted))
+}
+
+/// Keywords that can only begin a declaration, used to resynchronise out of an
+/// unterminated string.
+///
+/// A Rust string may legitimately span lines, so a newline cannot end one. But an
+/// *unterminated* string — a file mid-edit, a stray quote in a doc example —
+/// would otherwise blank the rest of the module, and blanking real structure is
+/// a far worse failure than a slightly short span. A column-0 declaration
+/// keyword is proof that the literal ended at the previous line.
+const RUST_RESYNC: &[&[u8]] = &[
+    b"use",
+    b"mod",
+    b"pub",
+    b"struct",
+    b"enum",
+    b"trait",
+    b"impl",
+    b"fn",
+    b"type",
+    b"const",
+    b"static",
+    b"extern",
+    b"macro_rules",
+];
+
+/// Does a column-0 declaration begin at `at`?
+fn rust_resync(src: &[u8], at: usize) -> bool {
+    let rest = &src[at.min(src.len())..];
+    RUST_RESYNC.iter().any(|kw| match rest.strip_prefix(*kw) {
+        Some(after) => match after.first() {
+            // A keyword must be a whole word: `module` is not `mod`, and
+            // `function` is not `fn`.
+            Some(c) => !is_ident_byte(*c),
+            None => true,
+        },
+        None => false,
+    })
+}
+
+/// End offset of the char literal at `i`, or `None` when it is a lifetime.
+///
+/// The `'a` ambiguity from the issue, resolved the way Haskell primes are: a
+/// char literal is *closed*. `'a'` has a quote two bytes on; `&'a str` does not,
+/// and neither does `'_` in `Foo<'_>`. Looking for the closing quote is enough
+/// to tell them apart without any grammar.
+///
+/// Three shapes, in the order they are tried: an escape (`'\n'`, `'\''`,
+/// `'\u{1F600}'`), a single ASCII byte (`'a'`, `'.'`), and one multi-byte scalar
+/// (`'é'`, `'🙂'`).
+fn rust_char_end(src: &[u8], i: usize) -> Option<usize> {
+    let n = src.len();
+    match src.get(i + 1).copied() {
+        Some(b'\\') => {
+            // An escape sequence, then a quote. Bounded so a stray backslash
+            // cannot scan far; a real escape is short even in its `\u{…}` form.
+            let limit = n.min(i + 12);
+            let mut j = i + 2;
+            while j < limit {
+                match src[j] {
+                    b'\'' => return Some(j + 1),
+                    // An escape cannot cross a newline, so an unterminated one
+                    // is lifetime-shaped and stays as code.
+                    b'\n' => return None,
+                    _ => j += 1,
+                }
+            }
+            None
+        }
+        Some(first) if first < 0x80 => {
+            // One byte, then the closing quote. `'\''` reaches here only
+            // through the escape branch above, so a bare `'''` is not a literal.
+            if first != b'\n' && src.get(i + 2) == Some(&b'\'') {
+                Some(i + 3)
+            } else {
+                None
+            }
+        }
+        Some(first) => {
+            // One multi-byte scalar, then the closing quote. `utf8_len` gives
+            // the sequence length, so the quote is at a known offset rather than
+            // searched for — `'é'` is three bytes of char, and searching for the
+            // next `'` would walk into the following lifetime.
+            let after = i + 1 + utf8_len(first);
+            if after < n && src[after] == b'\'' {
+                Some(after + 1)
+            } else {
+                None
+            }
+        }
+        None => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ---- Rust ----
+
+    #[test]
+    fn rust_masks_line_and_nested_block_comments() {
+        let src = "// fn fake() {}\n/* outer /* inner impl X for Y */ still */\nfn real() {}\n";
+        let m = Mask::rust(src);
+        assert!(!m.masked().contains("fake"), "{}", m.masked());
+        // The nesting rule: a non-nesting scanner stops at the inner `*/` and
+        // leaves ` still */` behind, which is exactly where a doc example sits.
+        assert!(!m.masked().contains("inner"), "{}", m.masked());
+        assert!(!m.masked().contains("still"), "{}", m.masked());
+        assert!(m.masked().contains("fn real"), "{}", m.masked());
+        assert_eq!(m.masked().len(), src.len(), "masking must preserve length");
+    }
+
+    #[test]
+    fn rust_masks_raw_strings_by_hash_count() {
+        // The hash count decides the terminator. `r#"…"#` must not end at the
+        // first `"` inside it, and `r"…"` must not demand a `#` that is not
+        // there.
+        let src = "let a = r#\"struct Fake { x: \" }\"#;\nlet b = br##\"fn AlsoFake \"##;\nlet c = r\"fn PlainFake\";\nfn real() {}\n";
+        let m = Mask::rust(src);
+        for fake in ["Fake", "AlsoFake", "PlainFake"] {
+            assert!(!m.masked().contains(fake), "{fake} leaked: {}", m.masked());
+        }
+        assert!(m.masked().contains("fn real"), "{}", m.masked());
+        assert_eq!(m.literals().len(), 3);
+    }
+
+    #[test]
+    fn rust_raw_string_with_zero_hashes() {
+        // `r"#"` is a raw string containing one hash, not a hash-prefixed
+        // literal. A scanner that treats `r#` as the prefix blanks the file.
+        let src = "let s = r\"#\";\nfn real() {}\n";
+        let m = Mask::rust(src);
+        assert!(m.masked().contains("fn real"), "{}", m.masked());
+    }
+
+    #[test]
+    fn rust_char_literal_versus_lifetime() {
+        // The issue's `'a` trap, the same class as Haskell primes.
+        let src = "fn f<'a>(x: &'a str) -> char { 'q' }\nfn g(c: char) -> bool { c == '\\n' }\n";
+        let m = Mask::rust(src);
+        assert!(m.masked().contains("'a"), "lifetimes must survive: {}", m.masked());
+        assert!(!m.masked().contains("'q'"), "{}", m.masked());
+        assert!(!m.masked().contains("'\\n'"), "{}", m.masked());
+        assert!(m.masked().contains("fn f"), "{}", m.masked());
+        assert!(m.masked().contains("fn g"), "{}", m.masked());
+    }
+
+    #[test]
+    fn rust_char_literal_versus_label() {
+        // `'outer: loop` is a loop label, not a char literal.
+        let src = "'outer: loop { break 'outer; }\nfn real() {}\n";
+        let m = Mask::rust(src);
+        assert!(m.masked().contains("'outer"), "{}", m.masked());
+        assert!(m.masked().contains("fn real"), "{}", m.masked());
+    }
+
+    #[test]
+    fn rust_multibyte_char_literal_is_masked() {
+        let src = "let e = 'é';\nlet s = '🙂';\nfn real() {}\n";
+        let m = Mask::rust(src);
+        assert!(!m.masked().contains("'é'"), "{}", m.masked());
+        assert!(!m.masked().contains("'🙂'"), "{}", m.masked());
+        assert!(m.masked().contains("fn real"), "{}", m.masked());
+    }
+
+    #[test]
+    fn rust_identifiers_ending_in_r_are_not_raw_strings() {
+        // `char` ends in `r`, `attr` contains `r`: neither opens a literal.
+        let src = "fn f(attr: char) {}\nfn real() {}\n";
+        let m = Mask::rust(src);
+        assert!(m.masked().contains("fn f(attr: char)"), "{}", m.masked());
+        assert!(m.masked().contains("fn real"), "{}", m.masked());
+    }
+
+    #[test]
+    fn rust_a_terminated_multiline_string_keeps_its_fixture_code() {
+        // A string whose *content* is Rust source is common in tests. The
+        // column-0 resync point must not truncate a literal that does close:
+        // doing so ends the string early and scans the rest of the expected
+        // output as real code, which mis-nests every bracket after it.
+        let src = "fn t() {\n    let s = \"\\nfn fake() {}\nfn fake2() {}\n\";\n    assert!(s.len() > 0);\n}\nfn real() {}\n";
+        let m = Mask::rust(src);
+        assert!(!m.masked().contains("fake"), "the literal leaked: {}", m.masked());
+        assert!(m.masked().contains("fn real"), "{}", m.masked());
+    }
+
+    #[test]
+    fn rust_an_unterminated_string_resyncs_at_a_column0_declaration() {
+        // The other direction: a string that never closes must not blank the
+        // rest of the module, so the first column-0 declaration ends it.
+        let src = "fn a() {\n    let s = \"open\n\nfn after_the_break() {}\n";
+        let m = Mask::rust(src);
+        assert!(m.masked().contains("fn after_the_break"), "{}", m.masked());
+    }
+
+    #[test]
+    fn rust_literal_spans_are_recorded() {
+        let src = "use crate::x;\nconst A: &str = \"hello\";\n";
+        let m = Mask::rust(src);
+        assert_eq!(m.literals().len(), 1);
+        assert_eq!(&src[m.literals()[0].start..m.literals()[0].end], "\"hello\"");
+    }
 
     // ---- JavaScript / TypeScript ----
 
@@ -919,6 +1487,79 @@ mod tests {
         let m = Mask::javascript(src, true);
         assert!(m.masked().contains("useState"), "{}", m.masked());
         assert!(m.masked().contains("const after"), "{}", m.masked());
+    }
+
+    // ---- Python ----
+
+    #[test]
+    fn python_masks_comments_and_strings() {
+        let src = "x = 1  # def fake(): pass\ny = 'class AlsoFake'\nz = 2\n";
+        let m = Mask::python(src);
+        assert!(!m.masked().contains("fake"), "{}", m.masked());
+        assert!(!m.masked().contains("AlsoFake"), "{}", m.masked());
+        assert!(m.masked().contains("z = 2"), "{}", m.masked());
+        assert_eq!(m.masked().len(), src.len(), "masking must preserve length");
+        assert_eq!(m.literals().len(), 1);
+    }
+
+    #[test]
+    fn python_triple_quotes_span_lines() {
+        // The case masking exists for: a docstring holding a column-0 `def`.
+        let src = "def f():\n    \"\"\"Doc.\n\ndef fake(): pass\n\"\"\"\n    return 1\n";
+        let m = Mask::python(src);
+        assert!(!m.masked().contains("fake"), "{}", m.masked());
+        assert!(m.masked().contains("def f"), "{}", m.masked());
+        assert!(m.masked().contains("return 1"), "{}", m.masked());
+        assert_eq!(
+            m.masked().matches('\n').count(),
+            src.matches('\n').count(),
+            "newlines must survive so offsets do not shift"
+        );
+    }
+
+    #[test]
+    fn python_raw_and_prefixed_strings_are_literals() {
+        // A raw string's backslash is literal, so the scan must not treat `\` as
+        // an escape of the closing quote — and `f"…"` is a literal too, even
+        // though its substitution is an expression.
+        let src = "a = r\"C:\\new\\def\"\nb = f\"def {name}(): pass\"\nc = rb'\\x00'\nd = 1\n";
+        let m = Mask::python(src);
+        for leaked in ["def\\", "{name}", "\\x00"] {
+            assert!(
+                !m.masked().contains(leaked),
+                "{leaked} leaked: {}",
+                m.masked()
+            );
+        }
+        assert!(m.masked().contains("d = 1"), "{}", m.masked());
+        assert_eq!(m.literals().len(), 3);
+    }
+
+    #[test]
+    fn python_hash_inside_a_string_is_not_a_comment() {
+        let src = "s = \"value # not a comment\"\nt = 1\n";
+        let m = Mask::python(src);
+        assert!(!m.masked().contains("not a comment"), "{}", m.masked());
+        assert!(m.masked().contains("t = 1"), "{}", m.masked());
+    }
+
+    #[test]
+    fn python_unterminated_single_quote_stops_at_the_newline() {
+        // A stray apostrophe must not blank the rest of the file.
+        let src = "x = 'open\ndef after(): pass\n";
+        let m = Mask::python(src);
+        assert!(m.masked().contains("def after"), "{}", m.masked());
+    }
+
+    #[test]
+    fn python_triple_quoted_literal_records_its_span() {
+        // The summarizer needs the boundaries, not just the blanking: a line
+        // inside a literal is not a dedent.
+        let src = "a = \"\"\"one\ntwo\"\"\"\nb = 1\n";
+        let m = Mask::python(src);
+        assert_eq!(m.literals().len(), 1);
+        let span = m.literals()[0];
+        assert_eq!(&src[span.start..span.end], "\"\"\"one\ntwo\"\"\"");
     }
 
     #[test]

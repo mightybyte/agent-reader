@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::item::ItemKind;
-use crate::lang::{ci, gha, haskell, javascript, json, markdown, text};
+use crate::lang::{ci, diff, gha, haskell, javascript, json, markdown, python, rust, text};
 use crate::source::Source;
 use crate::Summary;
 
@@ -120,7 +120,10 @@ pub fn all() -> Vec<Box<dyn Summarize>> {
         Box::new(haskell::Haskell),
         Box::new(gha::GithubActions),
         Box::new(ci::CiLog),
+        Box::new(diff::Diff),
         Box::new(javascript::JavaScript),
+        Box::new(python::Python),
+        Box::new(rust::Rust),
         Box::new(markdown::Markdown),
         Box::new(json::Json),
         Box::new(text::Text),
@@ -171,6 +174,14 @@ fn detect_by_exact_path(path: &Path) -> Option<Box<dyn Summarize>> {
         "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts" => {
             Some(Box::new(javascript::JavaScript))
         }
+        // `.diff` and `.patch` are unambiguous: the extension is only ever used
+        // for a unified diff, and a review file is generated per-review so its
+        // name is the only signal a caller gave. Content sniffing below covers
+        // the extension-less case (a `.mbox`, a `git format-patch` output saved
+        // without a suffix).
+        "diff" | "patch" => Some(Box::new(diff::Diff)),
+        "py" | "pyi" | "pyw" => Some(Box::new(python::Python)),
+        "rs" => Some(Box::new(rust::Rust)),
         "gha" => Some(Box::new(gha::GithubActions)),
         // `.json` claims the file whatever its content, and `jsonl`/`ndjson`
         // name their shape outright. A `.json` that does not parse is exactly
@@ -192,6 +203,12 @@ pub fn detect_by_path(path: &Path) -> Option<Box<dyn Summarize>> {
         "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts" => {
             Some(Box::new(javascript::JavaScript))
         }
+        // Recognised by extension so the walker descends into a review
+        // directory; `detect` still sniffs content first, so a `.patch` that is
+        // really something else is not forced through this summarizer.
+        "diff" | "patch" => Some(Box::new(diff::Diff)),
+        "py" | "pyi" | "pyw" => Some(Box::new(python::Python)),
+        "rs" => Some(Box::new(rust::Rust)),
         // `.log`/`.txt` need a content check before we know *which* log
         // summarizer applies: a GitHub Actions run log and a single job's raw
         // step output are different documents, distinguished by content not
@@ -294,6 +311,14 @@ pub fn detect_by_content(source: &Source) -> Option<Box<dyn Summarize>> {
         .count();
     if timestamped >= 3 {
         return Some(Box::new(ci::CiLog));
+    }
+
+    // A diff announces itself structurally, before Markdown: a review file
+    // pasted into a `.txt`, or a `format-patch` output saved as `.mbox`, is a
+    // diff even though its extension says nothing — and `--- ` under a line is
+    // a setext heading to the Markdown rules, which is a misreading.
+    if diff::looks_like_diff(head) {
+        return Some(Box::new(diff::Diff));
     }
 
     // An extension-less or misnamed JSON file, decided by a real parse rather

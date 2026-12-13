@@ -57,6 +57,46 @@ pub enum ItemKind {
     Export,
     /// An ambient `declare …` statement.
     Declare,
+    // Rust
+    /// `struct Foo { … }`
+    Struct,
+    /// `impl Trait for Type { … }` / `impl Type { … }`
+    Impl,
+    /// `trait Foo { … }`
+    Trait,
+    /// `mod foo;` / `mod foo { … }`
+    Mod,
+    /// `macro_rules! foo { … }`
+    MacroRules,
+    /// `static NAME: T = …;`
+    Static,
+    // Diff / patch
+    /// One file's changes: a `diff --git` section, or a bare `--- `/`+++ `
+    /// pair.
+    File,
+    /// An `@@ … @@` block.
+    Hunk,
+    /// `rename from` / `rename to`, or `copy from` / `copy to`.
+    Rename,
+    /// `old mode` / `new mode`, `new file mode`, `deleted file mode`.
+    ModeChange,
+    /// A binary file's diff, which has no hunks by definition.
+    Binary,
+    // Python
+    /// The `if __name__ == "__main__":` block.
+    ///
+    /// A kind of its own rather than a `Section`, because it is the one region
+    /// of a Python file a reader looks for by name, and because `-k main` has to
+    /// be able to ask for it.
+    Main,
+    /// A module docstring, or a class's own.
+    ///
+    /// The one item whose label is prose rather than an identifier, because the
+    /// docstring *is* prose and quoting its opening line is what a reader wants
+    /// — `"""Masking: nothing inside a comment becomes an item."""` names the
+    /// file better than any single token could. That makes it the Python
+    /// analogue of a Markdown heading: the file describing itself.
+    Doc,
     // JSON / JSONL
     /// A JSON object key (top level), or a field of a JSONL record.
     Key,
@@ -113,6 +153,19 @@ impl ItemKind {
         ItemKind::Namespace,
         ItemKind::Export,
         ItemKind::Declare,
+        ItemKind::Struct,
+        ItemKind::Impl,
+        ItemKind::Trait,
+        ItemKind::Mod,
+        ItemKind::MacroRules,
+        ItemKind::Static,
+        ItemKind::File,
+        ItemKind::Hunk,
+        ItemKind::Rename,
+        ItemKind::ModeChange,
+        ItemKind::Binary,
+        ItemKind::Main,
+        ItemKind::Doc,
         ItemKind::Key,
         ItemKind::Element,
         ItemKind::Section,
@@ -155,6 +208,19 @@ impl ItemKind {
             ItemKind::Namespace => "namespace",
             ItemKind::Export => "export",
             ItemKind::Declare => "declare",
+            ItemKind::Struct => "struct",
+            ItemKind::Impl => "impl",
+            ItemKind::Trait => "trait",
+            ItemKind::Mod => "mod",
+            ItemKind::MacroRules => "macro",
+            ItemKind::Static => "static",
+            ItemKind::File => "file",
+            ItemKind::Hunk => "hunk",
+            ItemKind::Rename => "rename",
+            ItemKind::ModeChange => "mode",
+            ItemKind::Binary => "binary",
+            ItemKind::Main => "main",
+            ItemKind::Doc => "doc",
             ItemKind::Key => "key",
             ItemKind::Element => "element",
             ItemKind::Section => "section",
@@ -212,8 +278,27 @@ impl ItemKind {
             ItemKind::Class => 14,
             ItemKind::Export => 12,
             ItemKind::Declare => 19,
+            // Ranked beside the TypeScript declaration kinds: a reader opening a
+            // Rust file wants the types and traits before the functions, and the
+            // functions before the constants.
+            ItemKind::Struct => 14,
+            ItemKind::Trait => 16,
+            ItemKind::Impl => 18,
+            ItemKind::Mod => 11,
+            ItemKind::MacroRules => 21,
+            ItemKind::Static => 28,
             ItemKind::Method => 20,
+            ItemKind::Main => 21,
+            ItemKind::Doc => 9,
             ItemKind::Variable => 28,
+            // A diff is its own structure: which files changed, then how much
+            // changed in each. Ranked above the declaration kinds because the
+            // file list is the diff's table of contents.
+            ItemKind::File => 5,
+            ItemKind::Hunk => 6,
+            ItemKind::Rename => 7,
+            ItemKind::ModeChange => 8,
+            ItemKind::Binary => 9,
             ItemKind::Heading => 30,
             ItemKind::Unknown => 40,
         }
