@@ -261,9 +261,7 @@ fn run() -> Result<ExitCode> {
         && cli.cat_below > 0
         && matches!(cli.out, OutFormat::Labels | OutFormat::Offsets)
     {
-        bail!(
-            "--cat-below writes raw file bytes; it cannot be combined with -o labels or offsets"
-        );
+        bail!("--cat-below writes raw file bytes; it cannot be combined with -o labels or offsets");
     }
     let formats_take_files = matches!(cli.out, OutFormat::Text | OutFormat::Json);
 

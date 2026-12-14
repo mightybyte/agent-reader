@@ -160,7 +160,8 @@ fn at_the_limit_the_file_is_still_summarized() {
 /// than for its contents.
 #[test]
 fn a_short_file_passes_through_by_default() {
-    let dir = std::env::temp_dir().join(format!("agr-passthrough-{}-bydefault", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("agr-passthrough-{}-bydefault", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("small.txt");
     let bytes: &[u8] = b"This is a test\n";
@@ -252,8 +253,7 @@ fn invalid_utf8_passes_through_as_text_but_is_summarized_as_json() {
     // JSON: a summary, not a wrapper with replacement characters in `contents`.
     let json = run(&["-o", "json", &file.to_string_lossy()]);
     assert_eq!(json.status, 0, "stderr: {}", json.stderr);
-    let v: serde_json::Value =
-        serde_json::from_slice(&json.stdout).expect("valid summary JSON");
+    let v: serde_json::Value = serde_json::from_slice(&json.stdout).expect("valid summary JSON");
     assert_eq!(
         v["type"], "summary",
         "an invalid-UTF-8 file cannot be a JSON \"file\" document: {v}"
@@ -271,8 +271,7 @@ fn invalid_utf8_passes_through_as_text_but_is_summarized_as_json() {
 #[test]
 fn json_documents_say_which_kind_they_are() {
     let summary = run(&["-b", "0", "-o", "json", &path("python/service.py")]);
-    let v: serde_json::Value =
-        serde_json::from_slice(&summary.stdout).expect("valid summary JSON");
+    let v: serde_json::Value = serde_json::from_slice(&summary.stdout).expect("valid summary JSON");
     assert_eq!(v["type"], "summary");
     assert!(v["items"].is_array());
 
@@ -443,10 +442,15 @@ fn json_wraps_a_passed_through_file() {
     let out = run(&["-o", "json", &file.to_string_lossy()]);
     assert_eq!(out.status, 0, "stderr: {}", out.stderr);
 
-    let v: serde_json::Value =
-        serde_json::from_slice(&out.stdout).expect("valid JSON");
-    assert_eq!(v["type"], "file", "the document must say it is not a summary");
-    assert_eq!(v["contents"], contents, "contents must be the file, exactly");
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
+    assert_eq!(
+        v["type"], "file",
+        "the document must say it is not a summary"
+    );
+    assert_eq!(
+        v["contents"], contents,
+        "contents must be the file, exactly"
+    );
     assert!(
         v.get("items").is_none(),
         "a file document has no items: {v}"
