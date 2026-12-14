@@ -34,7 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `agr-summary: v1`, so a consumer can tell a summary from a passed-through file
   without knowing the argv it passed. Machine-detectable in one `head -1 | grep`.
 
-- **`-o json` accepts passed-through files** as a tiny `"type": "file"` document
+- **`-o json` accepts passed-through files** as a tiny `"type": "raw_file"`
+  document
   (`path`, `total_lines`, `total_bytes`, `contents`) instead of refusing to run,
   so a mixed-size `-o json` run stays one parseable array. Summary documents
   gained `"type": "summary"` for the same reason. A file that is not valid UTF-8

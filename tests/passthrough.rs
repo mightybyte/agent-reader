@@ -277,7 +277,7 @@ fn json_documents_say_which_kind_they_are() {
 
     let file = run(&["-o", "json", &path("haskell/CRLF.hs")]);
     let v: serde_json::Value = serde_json::from_slice(&file.stdout).expect("valid file JSON");
-    assert_eq!(v["type"], "file");
+    assert_eq!(v["type"], "raw_file");
     assert!(v["items"].is_null(), "a file document has no items");
 }
 
@@ -428,7 +428,8 @@ fn the_default_limit_does_not_break_record_streams() {
 /// `-o json` accepts a passed-through file by wrapping it, because a JSON stream
 /// is the one output shape that can carry a file without breaking.
 ///
-/// The document is deliberately tiny and says what it is: `"type": "file"` rather
+/// The document is deliberately tiny and says what it is: `"type": "raw_file"`
+/// rather
 /// than `"summary"`, and `contents` is the file. A caller can tell the two apart
 /// without knowing anything about this tool's argv.
 #[test]
@@ -444,7 +445,7 @@ fn json_wraps_a_passed_through_file() {
 
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
     assert_eq!(
-        v["type"], "file",
+        v["type"], "raw_file",
         "the document must say it is not a summary"
     );
     assert_eq!(

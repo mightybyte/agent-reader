@@ -52,7 +52,7 @@ impl Format {
 ///
 /// JSON has the same problem and a better solution, because it is already a
 /// document with keys: it carries `"type": "summary"` (see [`to_json`]), and
-/// passthrough answers with `"type": "file"` rather than refusing to run.
+/// passthrough answers with `"type": "raw_file"` rather than refusing to run.
 pub const SUMMARY_MARKER: &str = "agr-summary: v1";
 
 // ---- JSON ----
@@ -164,7 +164,8 @@ pub fn to_json(summary: &Summary, source: &Source) -> String {
 /// for JSON.
 ///
 /// So a passed-through file still produces a document, a deliberately tiny one.
-/// `"type": "file"` says this is not a summary, and `contents` is the file, whole.
+/// `"type": "raw_file"` says this is not a summary, and `contents` is the
+/// file, whole.
 /// It is small because its job is to be smaller than the summary it replaced: a
 /// wrapper of a dozen keys around a 300-byte file would defeat the point of
 /// passing it through.
@@ -188,7 +189,7 @@ pub fn to_json_file(source: &Source) -> String {
     }
 
     let out = JsonFile {
-        doc_type: "file",
+        doc_type: "raw_file",
         path: source.display_name(),
         total_lines: source.line_count(),
         total_bytes: source.byte_len(),
@@ -412,7 +413,7 @@ mod tests {
     fn json_file_wraps_the_contents() {
         let source = Source::from_text("hello\n");
         let v: serde_json::Value = serde_json::from_str(&to_json_file(&source)).unwrap();
-        assert_eq!(v["type"], "file");
+        assert_eq!(v["type"], "raw_file");
         assert_eq!(v["contents"], "hello\n");
         assert_eq!(v["total_bytes"], 6);
         // A file document must not look like a summary document.

@@ -369,7 +369,7 @@ refusal:
 
 ```json
 {
-  "type": "file",
+  "type": "raw_file",
   "path": "small.txt",
   "total_lines": 2,
   "total_bytes": 15,
