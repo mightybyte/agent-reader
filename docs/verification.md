@@ -69,6 +69,7 @@ heredoc bodies containing `#!/usr/bin/env python3`, `# not a shell comment`,
 
 ```
 $ agr -k function tests/fixtures/shell/heredoc.sh
+agr-summary: v1
 tests/fixtures/shell/heredoc.sh (shell) 33 lines, 4 items
   banners=0  case_arms=0  functions=4  heredocs=3  include_groups=0  language=bash
   [4 function]

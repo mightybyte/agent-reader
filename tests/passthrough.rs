@@ -152,16 +152,133 @@ fn at_the_limit_the_file_is_still_summarized() {
     );
 }
 
-/// Without the flag nothing changes. The default must be the tool as it was,
-/// because this is an opt-in for callers that do their own token accounting.
+/// **The default.** A short file is passed through with no flag at all.
+///
+/// This is the change the flag was always for. A harness that pipes every read
+/// through `agr` does not pass a flag per read, so an opt-in passthrough is a
+/// passthrough that never happens, and every short file pays more for its summary
+/// than for its contents.
 #[test]
-fn without_the_flag_small_files_are_summarized() {
-    let out = run(&[&path("haskell/Basic.hs")]);
+fn a_short_file_passes_through_by_default() {
+    let dir =
+        std::env::temp_dir().join(format!("agr-passthrough-{}-bydefault", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("small.txt");
+    let bytes: &[u8] = b"This is a test\n";
+    std::fs::write(&file, bytes).unwrap();
+
+    let out = run(&[&file.to_string_lossy()]);
     assert_eq!(out.status, 0, "stderr: {}", out.stderr);
-    assert!(
-        String::from_utf8_lossy(&out.stdout).contains("(haskell)"),
-        "the default path must still summarize"
+    assert_eq!(
+        out.stdout, bytes,
+        "a file under the default limit must be its own bytes, not a summary"
     );
+
+    // And the two spellings agree, which is the acceptance criterion stated as
+    // an equality rather than as "both are small".
+    let explicit = run(&["-b", "1024", &file.to_string_lossy()]);
+    assert_eq!(
+        out.stdout, explicit.stdout,
+        "`agr FILE` and `agr FILE -b 1024` must have the same output"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `-b 0` restores the old behaviour, which is the escape hatch for a caller
+/// that really does want a summary of a 200-byte file.
+#[test]
+fn zero_limit_summarizes_everything() {
+    let dir = std::env::temp_dir().join(format!("agr-passthrough-{}-off", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("small.md");
+    std::fs::write(&file, "# A\n").unwrap();
+
+    let out = run(&["-b", "0", &file.to_string_lossy()]);
+    assert_eq!(out.status, 0, "stderr: {}", out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.starts_with(agent_reader::output::SUMMARY_MARKER),
+        "-b 0 must summarize even a tiny file: {text}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A summary is machine-detectable, and a passed-through file is not marked.
+///
+/// This is what makes a default limit usable: the same command now answers with
+/// either the file or a summary, so the reader needs a way to tell which it got.
+/// The marker answers that in one line, and its absence is equally informative.
+#[test]
+fn only_a_summary_carries_the_marker() {
+    let rel = "python/service.py";
+    let summary = run(&[&path(rel)]);
+    assert_eq!(summary.status, 0, "stderr: {}", summary.stderr);
+    let text = String::from_utf8_lossy(&summary.stdout);
+    assert_eq!(
+        text.lines().next(),
+        Some(agent_reader::output::SUMMARY_MARKER),
+        "a summary must announce itself on its first line"
+    );
+
+    // A passed-through file must not: its bytes are the file's.
+    let small = run(&["-b", "65536", &path("haskell/CRLF.hs")]);
+    let bytes = String::from_utf8_lossy(&small.stdout);
+    assert!(
+        !bytes.contains(agent_reader::output::SUMMARY_MARKER),
+        "passthrough must not be marked as a summary: {bytes:?}"
+    );
+}
+
+/// A file that is not valid UTF-8 is passed through as text but *summarized*
+/// under `-o json`.
+///
+/// A JSON string is Unicode, so the file cannot go into one without each bad byte
+/// becoming U+FFFD. The two formats therefore answer differently, and each answer
+/// is the honest one for that format: text copies bytes, JSON reports structure.
+#[test]
+fn invalid_utf8_passes_through_as_text_but_is_summarized_as_json() {
+    let dir = std::env::temp_dir().join(format!("agr-passthrough-{}-utf8json", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("hostile.txt");
+    let bytes: &[u8] = b"key = \"a valid value\"\nnote = \"\xff\xfe\"\ntrailing\n";
+    std::fs::write(&file, bytes).unwrap();
+
+    // Text: the raw bytes, exactly.
+    let text = run(&[&file.to_string_lossy()]);
+    assert_eq!(text.status, 0, "stderr: {}", text.stderr);
+    assert_eq!(text.stdout, bytes, "-o text must copy the bytes");
+
+    // JSON: a summary, not a wrapper with replacement characters in `contents`.
+    let json = run(&["-o", "json", &file.to_string_lossy()]);
+    assert_eq!(json.status, 0, "stderr: {}", json.stderr);
+    let v: serde_json::Value = serde_json::from_slice(&json.stdout).expect("valid summary JSON");
+    assert_eq!(
+        v["type"], "summary",
+        "an invalid-UTF-8 file cannot be a JSON \"file\" document: {v}"
+    );
+    assert!(
+        !json.stdout.windows(3).any(|w| w == "\u{fffd}".as_bytes()),
+        "no replacement characters may stand in for the file's bytes"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The JSON rendering carries the same discrimination as a field, so a caller
+/// never has to guess which document it parsed.
+#[test]
+fn json_documents_say_which_kind_they_are() {
+    let summary = run(&["-b", "0", "-o", "json", &path("python/service.py")]);
+    let v: serde_json::Value = serde_json::from_slice(&summary.stdout).expect("valid summary JSON");
+    assert_eq!(v["type"], "summary");
+    assert!(v["items"].is_array());
+
+    let file = run(&["-o", "json", &path("haskell/CRLF.hs")]);
+    let v: serde_json::Value = serde_json::from_slice(&file.stdout).expect("valid file JSON");
+    assert_eq!(v["type"], "raw_file");
+    assert!(v["items"].is_null(), "a file document has no items");
 }
 
 /// A file at or over the limit is summarized even with the flag, so the flag
@@ -264,15 +381,16 @@ fn a_small_binary_file_is_skipped_not_catted() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `-o json` and the flag are refused together, rather than one silently
-/// winning.
+/// An explicit `-b` with `labels` or `offsets` is refused, rather than one
+/// silently winning.
 ///
-/// A JSON stream a caller parses cannot contain a raw file, and a flag that
-/// quietly does nothing is worse than no flag. Exit 2 with a message naming the
-/// conflict is the honest answer.
+/// Those two formats are record streams: one line per *item*. A passed-through
+/// file has no items, so there is no record to invent, and raw bytes in the
+/// stream would make it unparseable. A contradiction the caller typed is exit 2
+/// naming the flag, not a flag that quietly does nothing.
 #[test]
-fn structured_output_formats_refuse_the_flag() {
-    for format in ["json", "labels", "offsets"] {
+fn explicit_flag_with_record_streams_is_refused() {
+    for format in ["labels", "offsets"] {
         let out = run(&["-b", "65536", "-o", format, &path("haskell/Basic.hs")]);
         assert_eq!(out.status, 2, "-o {format} must be refused");
         assert!(
@@ -281,6 +399,63 @@ fn structured_output_formats_refuse_the_flag() {
             out.stderr
         );
     }
+}
+
+/// The *default* limit must not make a record-stream run an error.
+///
+/// The caller never asked for passthrough, so `agr -o labels tiny.txt` cannot be
+/// a usage error. The default simply does not apply to a format that has no way
+/// to represent a file: the summary is produced as usual, which is what the
+/// format promises.
+#[test]
+fn the_default_limit_does_not_break_record_streams() {
+    let dir = std::env::temp_dir().join(format!("agr-passthrough-{}-default", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("tiny.md");
+    std::fs::write(&file, "# A\n\n## B\n").unwrap();
+
+    for format in ["labels", "offsets"] {
+        let out = run(&["-o", format, &file.to_string_lossy()]);
+        assert_eq!(out.status, 0, "-o {format} failed: {}", out.stderr);
+        assert!(
+            !out.stdout.is_empty(),
+            "-o {format} produced no records for a file under the default limit"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `-o json` accepts a passed-through file by wrapping it, because a JSON stream
+/// is the one output shape that can carry a file without breaking.
+///
+/// The document is deliberately tiny and says what it is: `"type": "raw_file"`
+/// rather
+/// than `"summary"`, and `contents` is the file. A caller can tell the two apart
+/// without knowing anything about this tool's argv.
+#[test]
+fn json_wraps_a_passed_through_file() {
+    let dir = std::env::temp_dir().join(format!("agr-passthrough-{}-json", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("tiny.md");
+    let contents = "# A\n";
+    std::fs::write(&file, contents).unwrap();
+
+    let out = run(&["-o", "json", &file.to_string_lossy()]);
+    assert_eq!(out.status, 0, "stderr: {}", out.stderr);
+
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
+    assert_eq!(
+        v["type"], "raw_file",
+        "the document must say it is not a summary"
+    );
+    assert_eq!(
+        v["contents"], contents,
+        "contents must be the file, exactly"
+    );
+    assert!(
+        v.get("items").is_none(),
+        "a file document has no items: {v}"
+    );
 }
 
 /// `-x` still extracts, even when the file is under the limit.

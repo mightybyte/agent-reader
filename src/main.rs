@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
-use clap::{Parser, ValueEnum};
+use clap::parser::ValueSource;
+use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum};
 
 use agent_reader::item::{ItemKind, Severity};
 use agent_reader::output::{self, Format};
@@ -104,24 +105,27 @@ struct Cli {
     /// Summarizing only pays off on a file big enough that the summary is
     /// smaller than the file. Below some size the header, the kind counts and
     /// one line per item cost more than the content they describe, and the
-    /// reader would have been better off with the file. That size depends on
-    /// the caller — its token budget, and whether the summary would be read by
-    /// a human or fed straight back to a model — so it is stated here rather
-    /// than guessed at.
+    /// reader would have been better off with the file itself.
+    ///
+    /// That size is not a matter of taste, so it has a default: 512 bytes, where
+    /// measurement puts the crossover (see `passthrough::DEFAULT_LIMIT`). A
+    /// harness that pipes every read through `agr` gets the cheap answer for
+    /// short files without passing a flag per read. `-b 0` turns the default off
+    /// and summarizes everything.
     ///
     /// Under the limit the file's own bytes go to stdout and nothing else: no
-    /// header, no counts, no added newline, no re-encoding. It is exactly
-    /// `cat`. The comparison is exclusive, so a file of exactly this many bytes
-    /// is summarized. Binary files never pass through; they keep their
+    /// header, no marker, no counts, no added newline, no re-encoding. It is
+    /// exactly `cat`. The comparison is exclusive, so a file of exactly this
+    /// many bytes is summarized. Binary files never pass through; they keep their
     /// `skipped: binary` diagnostic.
     ///
-    /// Text output only. `-o json`, `labels` and `offsets` are read by scripts
-    /// that treat every file the same way, and raw bytes in that stream make it
-    /// unparseable — so combining the flag with them is an error rather than a
-    /// flag that is silently ignored. `-x` likewise wins: it names one item, and
-    /// answering with the whole file would be a worse answer, not a cheaper one.
-    #[arg(short = 'b', long, value_name = "BYTES")]
-    cat_below: Option<usize>,
+    /// `-x` and the item filters (`-k`, `-n`, `-s`, `-l`, `--no-noise`,
+    /// `--failures-only`, `-t`) win when given explicitly: they name something in
+    /// the summary, and a passed-through file has no items for them to act on.
+    /// Pass `-b` explicitly to have it win instead — the default is a
+    /// convenience, an explicit flag is an instruction.
+    #[arg(short = 'b', long, value_name = "BYTES", default_value_t = passthrough::DEFAULT_LIMIT)]
+    cat_below: usize,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
@@ -172,8 +176,27 @@ fn main() -> ExitCode {
     }
 }
 
+/// Write one JSON document, framed as a bare object or as an element of an array.
+///
+/// A single file is one document; several files are one array, because a caller
+/// parses the run as a whole. The comma goes *before* each element after the
+/// first, so the array needs no trailing comma and no lookahead.
+fn emit_json(doc: &str, array: bool, started: &mut bool) {
+    if array {
+        println!("{}", if *started { "," } else { "[" });
+        *started = true;
+    }
+    print!("{doc}");
+}
+
 fn run() -> Result<ExitCode> {
-    let cli = Cli::parse();
+    // `Cli::parse()` cannot report *where* a value came from, and the answer
+    // matters for one flag: `-b` has a default now, and a default must lose to an
+    // explicit item-level request while an explicit `-b` must win. See the
+    // `cat_below` computation below.
+    let matches = Cli::command().get_matches();
+    let cat_below_explicit = matches.value_source("cat_below") == Some(ValueSource::CommandLine);
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
 
     if cli.list_formats {
         println!("formats:");
@@ -205,14 +228,6 @@ fn run() -> Result<ExitCode> {
         }),
     };
 
-    // A passed-through file writes its own bytes to stdout. That is a different
-    // document from the one `-o json|labels|offsets` promises, and a caller
-    // parsing a JSON stream cannot skip it — so refuse the combination up front
-    // rather than emit a stream that is half JSON and half raw file.
-    if cli.cat_below.is_some() && cli.out != OutFormat::Text {
-        bail!("--cat-below writes raw file bytes; it cannot be combined with -o json, labels or offsets");
-    }
-
     // A passed-through file has no items for these to act on, so they apply to
     // nothing. Silently ignoring a flag is worse than no flag, but erroring
     // would make the flag unusable from a wrapper that always passes `-k` — so
@@ -230,6 +245,50 @@ fn run() -> Result<ExitCode> {
     .into_iter()
     .flatten()
     .collect();
+
+    // `labels` and `offsets` are record streams: one line per *item*. A
+    // passed-through file has no items, so there is no record to invent, and raw
+    // bytes in the stream would make it unparseable. Two different rules follow
+    // from that, and they are different because the flag's origin is.
+    //
+    // An explicit `-b` with these formats is a contradiction the caller typed, so
+    // it is refused (exit 2) rather than silently ignored -- the rule the flag has
+    // always had. The *default* limit must not turn `agr -o labels tiny.txt` into
+    // an error, though: the caller never asked for passthrough, so the default
+    // simply does not apply to formats it cannot serve.
+    // `-b 0` is exempt: it asks for *no* passthrough, which contradicts nothing.
+    if cat_below_explicit
+        && cli.cat_below > 0
+        && matches!(cli.out, OutFormat::Labels | OutFormat::Offsets)
+    {
+        bail!("--cat-below writes raw file bytes; it cannot be combined with -o labels or offsets");
+    }
+    let formats_take_files = matches!(cli.out, OutFormat::Text | OutFormat::Json);
+
+    // How the default limit and the explicit item-level flags interact.
+    //
+    // The filters above (`-k`, `-n`, `-s`, `-l`, `--no-noise`, `--failures-only`,
+    // `-t`) name a subset of items, so they only mean anything if a summary is
+    // produced. The default limit is not a request (it is a cheaper answer the
+    // tool chose on the caller's behalf), and it must not silently override
+    // something the caller actually typed: `agr -k function tiny.rs` asking for
+    // functions and getting the whole file back would be the tool ignoring an
+    // instruction.
+    //
+    // An explicit `-b` is an instruction too, so it wins over them, which is the
+    // order the flag always had. The rule is therefore not "cat-below loses to
+    // filters" but "a default loses to an instruction".
+    //
+    // `-x` is deliberately *not* in that list. It always wins, explicit `-b` or
+    // not: it names one item, and answering with the whole file would be a worse
+    // answer than the summary it replaced, not a cheaper one. That is why the
+    // passthrough call below also tests `cli.extract.is_none()`.
+    let wants_items = !dropped.is_empty();
+    let cat_below = if formats_take_files && (cat_below_explicit || !wants_items) {
+        Some(cli.cat_below)
+    } else {
+        None
+    };
     let mut noticed = false;
 
     let opts = SummaryOptions {
@@ -277,10 +336,23 @@ fn run() -> Result<ExitCode> {
         // detection, because a passed-through file needs no summarizer at all:
         // that is the whole point of the flag.
         //
-        // `-x` wins over passthrough. Extraction asks for a *named* item's
-        // bytes; answering with the whole file would be a worse answer than the
-        // summary it replaced, not a cheaper one.
-        if cli.extract.is_none() && passthrough::applies(&source, cli.cat_below) {
+        // `cat_below` is `None` when the format cannot carry a file or when an
+        // explicit item-level filter outranks the default limit (see above), so
+        // this sees the answer the caller actually asked for.
+        //
+        // `-x` is checked here rather than folded into `cat_below`: it always wins
+        // over passthrough, explicit `-b` or not. Extraction asks for a *named*
+        // item's bytes, and answering with the whole file would be a worse answer
+        // than the summary it replaced, not a cheaper one.
+        //
+        // `applies_to_json` for JSON: a JSON string is Unicode, so a file that is
+        // not valid UTF-8 cannot go into one without lying about its bytes. Such a
+        // file gets a summary instead, which is correct output for it.
+        let take_file = match cli.out {
+            OutFormat::Json => passthrough::applies_to_json(&source, cat_below),
+            _ => passthrough::applies(&source, cat_below),
+        };
+        if cli.extract.is_none() && take_file {
             // `print!` and a raw handle share stdout's buffer, but ordering
             // between them is only guaranteed if the text written so far is
             // flushed before the bytes go out.
@@ -291,10 +363,27 @@ fn run() -> Result<ExitCode> {
                 );
                 noticed = true;
             }
-            let _ = std::io::stdout().flush();
-            let mut out = std::io::stdout().lock();
-            passthrough::emit(&source, &mut out).context("writing passthrough output")?;
-            let _ = out.flush();
+            match cli.out {
+                // JSON cannot carry raw bytes without lying about them, so the
+                // passed-through answer is a document: a tiny wrapper whose
+                // `contents` is the file. See `output::to_json_file`.
+                OutFormat::Json => {
+                    let doc = output::to_json_file(&source);
+                    emit_json(&doc, json_array, &mut json_started);
+                }
+                // Text is the byte-exact `cat`, which is the whole promise.
+                OutFormat::Text => {
+                    let _ = std::io::stdout().flush();
+                    let mut out = std::io::stdout().lock();
+                    passthrough::emit(&source, &mut out).context("writing passthrough output")?;
+                    let _ = out.flush();
+                }
+                // Unreachable: `cat_below` is `None` for these formats above,
+                // because a record stream has no way to represent a file and the
+                // default must not make that an error. Kept explicit so adding a
+                // variant is a compile error rather than a silent passthrough.
+                OutFormat::Labels | OutFormat::Offsets => unreachable!(),
+            }
             continue;
         }
 
@@ -363,19 +452,14 @@ fn run() -> Result<ExitCode> {
             println!("==> {} <==", summary.path);
         }
         // One file is one JSON document; several files are one JSON *array*.
-        // Concatenating objects — which is what this did — produces a stream
-        // that `json.load` and `jq .` both reject with "Extra data", so the
-        // primary programmatic output path was unusable on a directory walk.
-        if json_array {
-            println!("{}", if json_started { "," } else { "[" });
-            json_started = true;
-        }
-        print!("{text}");
-        if json_array {
-            // The separator is emitted before the *next* element, so the array
-            // needs no trailing comma and closes after the loop.
+        // Concatenating objects produces a stream that `json.load` and `jq .`
+        // both reject with "Extra data", so the primary programmatic output path
+        // would be unusable on a directory walk.
+        if cli.out == OutFormat::Json {
+            emit_json(&text, json_array, &mut json_started);
             continue;
         }
+        print!("{text}");
         if cli.out == OutFormat::Text && multiple {
             println!();
         }
