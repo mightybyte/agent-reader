@@ -48,6 +48,17 @@ use crate::Summary;
 
 pub struct GithubActions;
 
+/// The `gha-job` shape, forceable with `-t`.
+///
+/// A job log is one of the two shapes [`GithubActions`] detects, not a separate
+/// scanner, so it had no name of its own — yet detection reported
+/// `format = "gha-job"` and the README documented it as a format. The result
+/// was that `agr -t gha-job` said "unknown format" about a format the tool had
+/// just printed in its own output. This type exists so the name is registered
+/// and forceable, which is what `--list-formats` promises about every name it
+/// prints.
+pub struct GithubActionsJobLog;
+
 /// One job in the run.
 struct Job {
     /// Job number as the log labels it (`[1]`, `[2]`), when present.
@@ -69,6 +80,18 @@ struct Step {
     line: usize,
     /// Set once a diagnostic is attributed to it.
     failed: bool,
+}
+
+impl Summarize for GithubActionsJobLog {
+    fn name(&self) -> &'static str {
+        "gha-job"
+    }
+
+    /// Forcing this shape parses the file as a job log regardless of what the
+    /// framing suggests, which is the whole point of `-t`.
+    fn summarize(&self, source: &Source, opts: &SummaryOptions) -> Summary {
+        summarize_job_log(source, opts)
+    }
 }
 
 impl Summarize for GithubActions {
@@ -200,7 +223,7 @@ impl Summarize for GithubActions {
         if let Some(reason) = &doc.failure_reason {
             summary = summary.with_metadata("failure_reason", reason.clone());
         }
-        summary
+        filtered_by_kinds(summary, opts)
     }
 }
 
@@ -213,6 +236,25 @@ fn make_diag(d: &Diag, _source: &Source) -> Item {
     }
     item.anchor(_source);
     item
+}
+
+/// Apply the `-k` kind filter to a finished summary.
+///
+/// `-k` has to reach every summarizer. This one never consulted it, so
+/// `-k error` on an Actions log returned the whole run unfiltered — the flag
+/// was silently a no-op here while working everywhere else, which is the worst
+/// version of the bug because the user cannot tell it happened.
+///
+/// Filtering happens after the metadata is computed from the parse, so
+/// `jobs_total` and `steps_total` keep meaning "how many the log contains"
+/// rather than "how many survived the reader's filter" — the same rule
+/// `diff.rs` states for `metadata.files`.
+fn filtered_by_kinds(mut summary: Summary, opts: &SummaryOptions) -> Summary {
+    if !opts.kinds.is_empty() {
+        summary.items.retain(|i| opts.wants_kind(i.kind));
+        summary.total_items = summary.items.len();
+    }
+    summary
 }
 
 fn header_label(doc: &Doc) -> String {
@@ -859,7 +901,7 @@ pub fn looks_like_gha(source: &Source) -> bool {
 /// There is no job list to key structure off, so the step groups carry it.
 /// Diagnostics are attributed to the step group they appear in, and
 /// `--failures-only` keeps just the failing step and what it printed.
-fn summarize_job_log(source: &Source, _opts: &SummaryOptions) -> Summary {
+fn summarize_job_log(source: &Source, opts: &SummaryOptions) -> Summary {
     let lines: Vec<&str> = source.text().lines().collect();
 
     struct StepRec {
@@ -979,7 +1021,7 @@ fn summarize_job_log(source: &Source, _opts: &SummaryOptions) -> Summary {
     }
 
     let failed = steps.iter().filter(|s| s.failed).count();
-    Summary::new(source, "gha-job", items)
+    let summary = Summary::new(source, "gha-job", items)
         .with_metadata("record", "job-log")
         .with_metadata("steps_total", steps.len().to_string())
         .with_metadata("steps_failed", failed.to_string())
@@ -993,7 +1035,8 @@ fn summarize_job_log(source: &Source, _opts: &SummaryOptions) -> Summary {
                 })
                 .map(|(_, d)| d.label.clone())
                 .unwrap_or_default(),
-        )
+        );
+    filtered_by_kinds(summary, opts)
 }
 
 #[cfg(test)]

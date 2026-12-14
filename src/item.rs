@@ -332,6 +332,43 @@ impl ItemKind {
             ItemKind::Unknown => 40,
         }
     }
+
+    /// Every kind whose `as_str` is `name`, in `ItemKind::ALL` order.
+    ///
+    /// A name is not unique. `type` is both Haskell's [`ItemKind::TypeAlias`]
+    /// and Rust/Go/Swift/TypeScript's [`ItemKind::TypeDecl`], and `class` is
+    /// both [`ItemKind::TypeClass`] and [`ItemKind::Class`]. A single-name to
+    /// single-kind lookup therefore makes the second spelling unreachable: it
+    /// resolves `type` to the Haskell kind and `-k type` returns an empty
+    /// summary on every language that uses the other one — a silent wrong
+    /// answer, which is the worst shape a filter bug can take.
+    ///
+    /// So a name expands to *all* the kinds that spell it. `-k` and the
+    /// `kind:` selector both work this way; only `Selector` — which compares
+    /// one kind at a time — takes the first.
+    pub fn from_str_all(name: &str) -> Vec<ItemKind> {
+        ItemKind::ALL
+            .iter()
+            .copied()
+            .filter(|k| k.as_str() == name)
+            .collect()
+    }
+
+    /// The distinct kind names, in `ItemKind::ALL` order, without repeats.
+    ///
+    /// This is what `--list-formats` prints: the names a user may pass to `-k`,
+    /// not the internal enum variants. Printing `type` twice — once for each
+    /// variant — advertises a distinction the CLI cannot express.
+    pub fn distinct_names() -> Vec<&'static str> {
+        let mut seen = Vec::new();
+        for kind in ItemKind::ALL {
+            let name = kind.as_str();
+            if !seen.contains(&name) {
+                seen.push(name);
+            }
+        }
+        seen
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

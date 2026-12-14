@@ -188,6 +188,217 @@ fn every_listed_kind_is_accepted_by_k() {
     }
 }
 
+/// `--list-formats` prints the names `-k` accepts, so it must not print one
+/// twice. `type` and `class` each name two internal kinds (Haskell's
+/// `TypeAlias`/`TypeClass` and Rust's/Go's/… `TypeDecl`/`Class`), and printing
+/// both advertised a distinction the CLI cannot express.
+#[test]
+fn kind_names_are_listed_once() {
+    let listed = run(&["--list-formats"]);
+    assert_eq!(listed.status, 0);
+    let kinds: Vec<&str> = listed
+        .stdout
+        .lines()
+        .skip_while(|l| !l.starts_with("kinds:"))
+        .skip(1)
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    for kind in &kinds {
+        assert!(seen.insert(*kind), "{kind} is listed more than once in {kinds:?}");
+    }
+}
+
+/// `-k type` must select a Rust `type` alias and `-k class` a Python class.
+///
+/// Both used to return **zero items**, because `kind_from_str` took the first
+/// kind whose name matched and `type` resolves to Haskell's `TypeAlias` before
+/// Rust's `TypeDecl` (likewise `class` → `TypeClass` before `Class`). The
+/// second spelling was unreachable by name, so the filter silently returned an
+/// empty summary on the three highest-value languages — a wrong answer, not a
+/// missing feature.
+#[test]
+fn kind_names_that_collide_across_languages_both_work() {
+    // Rust: a `type` alias.
+    let rust = run(&["-k", "type", &path("rust/basic.rs")]);
+    assert_eq!(rust.status, 0, "{}", rust.stderr);
+    assert!(
+        !rust.stdout.contains("0 items"),
+        "-k type returned an empty summary on a Rust file:\n{}",
+        rust.stdout
+    );
+    assert!(
+        rust.stdout.contains("[1 type]"),
+        "-k type on a Rust file did not yield exactly its type alias:\n{}",
+        rust.stdout
+    );
+
+    // Python: classes.
+    let py = run(&["-k", "class", &path("python/shapes.py")]);
+    assert_eq!(py.status, 0, "{}", py.stderr);
+    assert!(
+        !py.stdout.contains("0 items"),
+        "-k class returned an empty summary on a Python file:\n{}",
+        py.stdout
+    );
+
+    // The Haskell spellings must still work.
+    let hs_type = run(&["-k", "type", &path("haskell/Basic.hs")]);
+    assert!(
+        !hs_type.stdout.contains("0 items"),
+        "-k type lost the Haskell type synonym:\n{}",
+        hs_type.stdout
+    );
+    let hs_class = run(&["-k", "class", &path("haskell/Basic.hs")]);
+    assert!(
+        !hs_class.stdout.contains("0 items"),
+        "-k class lost the Haskell type class:\n{}",
+        hs_class.stdout
+    );
+}
+
+/// `-k` must reach the Actions summarizers.
+///
+/// Neither consulted `SummaryOptions::kinds`, so `-k error` on a run log
+/// printed every job, step, failure and warning as if the flag were absent.
+#[test]
+fn kind_filter_applies_to_actions_logs() {
+    for fixture in ["gha/run.log", "gha/job-log.log"] {
+        let all = run(&[&path(fixture)]);
+        let filtered = run(&["-k", "error", &path(fixture)]);
+        assert_eq!(filtered.status, 0, "{}", filtered.stderr);
+
+        // The header line prints `<linesN> lines, <itemsN> items`.
+        let item_count = |s: &str| -> usize {
+            s.lines()
+                .next()
+                .and_then(|l| l.split(',').nth(1))
+                .and_then(|f| f.trim().strip_suffix(" items"))
+                .and_then(|n| n.parse().ok())
+                .unwrap_or_else(|| panic!("no item count in:\n{s}"))
+        };
+        assert!(
+            item_count(&filtered.stdout) < item_count(&all.stdout),
+            "-k error did not filter {fixture}: {} vs {} items\n{}",
+            item_count(&filtered.stdout),
+            item_count(&all.stdout),
+            filtered.stdout
+        );
+
+        // And every surviving item really is an error.
+        let body: Vec<&str> = filtered
+            .stdout
+            .lines()
+            .filter(|l| l.starts_with("-- "))
+            .collect();
+        assert!(
+            !body.is_empty() && body.iter().all(|l| l.trim() == "-- error"),
+            "-k error kept non-error sections in {fixture}: {body:?}"
+        );
+    }
+}
+
+/// `--failures-only` keeps everything on a format that has no failures.
+///
+/// The help text says "for other formats everything is kept" and the README
+/// says it is "implemented for every format". It instead retained only
+/// diagnostics, of which a source file has none, so a Rust or diff file
+/// summarized to **zero items**.
+#[test]
+fn failures_only_keeps_source_formats() {
+    for fixture in ["rust/basic.rs", "diff/review.diff", "python/shapes.py"] {
+        let plain = run(&[&path(fixture)]);
+        let filtered = run(&["--failures-only", &path(fixture)]);
+        assert_eq!(filtered.status, 0, "{}", filtered.stderr);
+        assert!(
+            !filtered.stdout.contains("0 items"),
+            "--failures-only emptied {fixture}:\n{}",
+            filtered.stdout
+        );
+        assert_eq!(
+            filtered.stdout, plain.stdout,
+            "--failures-only changed the output of {fixture}, which has no failures"
+        );
+    }
+
+    // And it must still do its job where failures exist: the section item and
+    // its notes go, the diagnostics stay.
+    let log = run(&["--failures-only", &path("ci/build.log")]);
+    let sections: Vec<&str> = log
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("-- "))
+        .collect();
+    assert!(
+        !sections.is_empty() && sections.iter().all(|l| !l.contains("section")),
+        "--failures-only kept log sections: {:?}",
+        sections
+    );
+    assert!(
+        sections.iter().any(|l| l.contains("error")),
+        "--failures-only dropped the errors it exists to keep: {:?}",
+        sections
+    );
+}
+
+/// Multi-file `-o json` must be one parseable JSON document.
+///
+/// It was a concatenation of objects, which `json.load` and `jq` both reject
+/// with "Extra data" — so the primary programmatic output path was unusable on
+/// the directory walk that is the main way to use the tool.
+#[test]
+fn multi_file_json_is_one_document() {
+    let out = run(&[
+        "-o",
+        "json",
+        &path("rust/basic.rs"),
+        &path("python/shapes.py"),
+    ]);
+    assert_eq!(out.status, 0, "{}", out.stderr);
+    let trimmed = out.stdout.trim();
+    assert!(
+        trimmed.starts_with('[') && trimmed.ends_with(']'),
+        "multi-file JSON is not an array:\n{}",
+        &trimmed[..trimmed.len().min(200)]
+    );
+    // Two summaries, separated by a comma on its own line.
+    assert_eq!(
+        out.stdout.matches("\n{").count(),
+        2,
+        "expected two summaries:\n{}",
+        out.stdout
+    );
+
+    // A single file stays a bare object, which existing consumers rely on.
+    let one = run(&["-o", "json", &path("rust/basic.rs")]);
+    assert!(
+        one.stdout.trim_start().starts_with('{'),
+        "single-file JSON stopped being a bare object"
+    );
+}
+
+/// `gha-job` is a real format: it is what detection reports, and `-t` accepts it.
+#[test]
+fn gha_job_is_a_registered_format() {
+    let listed = run(&["--list-formats"]);
+    assert!(
+        listed.stdout.lines().any(|l| l.trim() == "gha-job"),
+        "gha-job is missing from --list-formats"
+    );
+    let forced = run(&["-t", "gha-job", &path("gha/job-log.log")]);
+    assert_eq!(
+        forced.status, 0,
+        "-t gha-job was rejected: {}",
+        forced.stderr
+    );
+    assert!(
+        forced.stdout.contains("gha-job"),
+        "-t gha-job did not report the shape it was forced to:\n{}",
+        forced.stdout
+    );
+}
+
 /// A Rust file is summarized by the `rust` format, and its `fn`s are separate
 /// items rather than one flat region per `impl`.
 ///

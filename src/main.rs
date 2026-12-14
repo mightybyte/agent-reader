@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use clap::{Parser, ValueEnum};
 
 use agent_reader::item::{ItemKind, Severity};
@@ -120,15 +120,20 @@ impl From<OutFormat> for Format {
 fn parse_kinds(names: &[String]) -> Result<Vec<ItemKind>> {
     let mut out = Vec::new();
     for name in names {
-        let kind = kind_from_str(name)
-            .with_context(|| format!("unknown item kind {name:?} (try --list-formats)"))?;
-        out.push(kind);
+        // A name can mean more than one kind (`type` is both the Haskell type
+        // synonym and the Rust/Go/… type declaration), so collect all of them.
+        // Picking just the first is what made `-k type` return nothing on Rust.
+        let kinds = ItemKind::from_str_all(name);
+        if kinds.is_empty() {
+            bail!("unknown item kind {name:?} (try --list-formats)");
+        }
+        out.extend(kinds);
     }
     Ok(out)
 }
 
 fn kind_from_str(s: &str) -> Option<ItemKind> {
-    ItemKind::ALL.iter().copied().find(|k| k.as_str() == s)
+    ItemKind::from_str_all(s).into_iter().next()
 }
 
 fn main() -> ExitCode {
@@ -150,8 +155,8 @@ fn run() -> Result<ExitCode> {
             println!("  {}", s.name());
         }
         println!("\nkinds:");
-        for k in agent_reader::item::ItemKind::ALL {
-            println!("  {}", k.as_str());
+        for name in agent_reader::item::ItemKind::distinct_names() {
+            println!("  {name}");
         }
         return Ok(ExitCode::SUCCESS);
     }
@@ -204,6 +209,9 @@ fn run() -> Result<ExitCode> {
     let mut any_items = false;
     let mut any_error = false;
     let multiple = files.len() > 1;
+    // Multi-file `-o json` is one array, not a concatenation of documents.
+    let json_array = cli.out == OutFormat::Json && multiple;
+    let mut json_started = false;
 
     for path in &files {
         let source = if path.as_os_str() == "-" {
@@ -276,10 +284,27 @@ fn run() -> Result<ExitCode> {
         if multiple && cli.out != OutFormat::Json {
             println!("==> {} <==", summary.path);
         }
+        // One file is one JSON document; several files are one JSON *array*.
+        // Concatenating objects — which is what this did — produces a stream
+        // that `json.load` and `jq .` both reject with "Extra data", so the
+        // primary programmatic output path was unusable on a directory walk.
+        if json_array {
+            println!("{}", if json_started { "," } else { "[" });
+            json_started = true;
+        }
         print!("{text}");
+        if json_array {
+            // The separator is emitted before the *next* element, so the array
+            // needs no trailing comma and closes after the loop.
+            continue;
+        }
         if cli.out == OutFormat::Text && multiple {
             println!();
         }
+    }
+
+    if json_array {
+        println!("\n]");
     }
 
     if any_error && !any_items {
