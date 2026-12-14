@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `pass-through-below` did not compile: the `-b` code path in `src/main.rs`
+  called `.context(..)` on a `std::io::Result` without `anyhow::Context` in
+  scope, so `cargo build --all-targets` failed with `E0599` and every CI job
+  after the build stopped. The trait is now imported.
+
 - A valid UTF-8 file long enough for the 8 KiB sniff budget to cut through a
   multi-byte character was classified as binary and skipped with exit 1. The
   fall-through arm of `looks_like_text` re-tested "mostly invalid" instead of
