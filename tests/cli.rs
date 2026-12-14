@@ -102,7 +102,10 @@ fn plain_prose_falls_back_to_the_text_summarizer() {
     let file = dir.join("prose.weird");
     std::fs::write(&file, "just some prose\n\nwith no structure at all\n").unwrap();
 
-    let out = run(&[&file.to_string_lossy()]);
+    // `-b 0` because this file is far under the default passthrough limit, and
+    // this test is about *detection*, not about which of the two cheap answers
+    // wins. Passing it through is the assertion of a different test.
+    let out = run(&["-b", "0", &file.to_string_lossy()]);
     assert_eq!(out.status, 0, "stderr: {}", out.stderr);
     assert!(
         out.stdout.contains("(text)"),
@@ -269,10 +272,11 @@ fn kind_filter_applies_to_actions_logs() {
         let filtered = run(&["-k", "error", &path(fixture)]);
         assert_eq!(filtered.status, 0, "{}", filtered.stderr);
 
-        // The header line prints `<linesN> lines, <itemsN> items`.
+        // The header line prints `<linesN> lines, <itemsN> items`, after the
+        // marker line.
         let item_count = |s: &str| -> usize {
             s.lines()
-                .next()
+                .nth(1)
                 .and_then(|l| l.split(',').nth(1))
                 .and_then(|f| f.trim().strip_suffix(" items"))
                 .and_then(|n| n.parse().ok())
@@ -350,6 +354,8 @@ fn failures_only_keeps_source_formats() {
 #[test]
 fn multi_file_json_is_one_document() {
     let out = run(&[
+        "-b",
+        "0",
         "-o",
         "json",
         &path("rust/basic.rs"),
@@ -602,12 +608,22 @@ fn dash_reads_stdin() {
 
 // ------------------------------------------------------------ outputs
 
-/// The text report names the file, its format, its size and its item counts.
+/// The text report opens with the summary marker, then names the file, its
+/// format, its size and its item counts.
+///
+/// The marker is what lets a machine tell a summary from a passed-through file
+/// without knowing the argv — see `output::SUMMARY_MARKER`.
 #[test]
 fn text_output_has_a_header_and_kind_counts() {
     let out = run(&[&path("haskell/Basic.hs")]);
     assert_eq!(out.status, 0);
-    let first = out.stdout.lines().next().unwrap_or("");
+    let mut lines = out.stdout.lines();
+    assert_eq!(
+        lines.next().unwrap_or(""),
+        agent_reader::output::SUMMARY_MARKER,
+        "the marker must be the first line, so a summary is greppable"
+    );
+    let first = lines.next().unwrap_or("");
     assert!(
         first.contains("haskell") && first.contains("lines") && first.contains("items"),
         "header line was {first:?}"
@@ -694,6 +710,12 @@ fn offsets_output_slices_exactly() {
 }
 
 /// Every output format agrees on how many items there are.
+///
+/// `-b 0` because this is a claim about the *summary* documents: under the
+/// default limit a short fixture is passed through instead, and a passed-through
+/// file has no items for the four formats to agree about. `Guide.md` is the one
+/// fixture here under 512 bytes, so without the flag this test would silently
+/// stop testing item counts the moment a fixture shrank past the default.
 #[test]
 fn all_output_formats_agree_on_item_count() {
     for rel in [
@@ -702,15 +724,15 @@ fn all_output_formats_agree_on_item_count() {
         "ci/build.log",
         "gha/run.log",
     ] {
-        let json = run(&["-o", "json", &path(rel)]);
+        let json = run(&["-b", "0", "-o", "json", &path(rel)]);
         let value: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
         let expected = value["items"].as_array().unwrap().len();
 
-        let labels = run(&["-o", "labels", &path(rel)]);
+        let labels = run(&["-b", "0", "-o", "labels", &path(rel)]);
         let n_labels = labels.stdout.lines().filter(|l| !l.is_empty()).count();
         assert_eq!(n_labels, expected, "{rel}: labels vs json");
 
-        let offsets = run(&["-o", "offsets", &path(rel)]);
+        let offsets = run(&["-b", "0", "-o", "offsets", &path(rel)]);
         let n_offsets = offsets.stdout.lines().filter(|l| !l.is_empty()).count();
         assert_eq!(n_offsets, expected, "{rel}: offsets vs json");
     }

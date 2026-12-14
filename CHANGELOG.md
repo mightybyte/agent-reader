@@ -12,12 +12,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`-b`, `--cat-below <BYTES>`**: print files smaller than `N` bytes verbatim
   instead of summarizing them. A summary costs a header, a kind count and a line
   per item, so on a small file it can be longer than the file it describes; below
-  a size the caller chooses, `agr` now emits the file's own bytes and nothing
-  else — exactly `cat`, including invalid UTF-8 and a missing trailing newline.
-  The limit is exclusive, and each file is decided independently, so a directory
-  walk passes through its small files and summarizes its large ones. Binary files
-  never pass through (stdout is always a text document), and `-o json`/`labels`/
-  `offsets` and `-x` take precedence over it.
+  the limit, `agr` emits the file's own bytes and nothing else — exactly `cat`,
+  including invalid UTF-8 and a missing trailing newline. The limit is exclusive,
+  and each file is decided independently, so a directory walk passes through its
+  small files and summarizes its large ones. Binary files never pass through
+  (stdout is always a text document) and `-x` takes precedence over it.
+
+- **Passthrough is on by default, at 512 bytes.** `agr small.txt` and
+  `agr small.txt -b 1024` are now the same output. An opt-in passthrough is a
+  passthrough that never happens for the caller it exists for — a harness piping
+  *every* read through `agr`, which does not pass a flag per read. 512 is measured:
+  across 1,057 real source and documentation files the summary is 1.55x the file
+  at 100–150 bytes and 0.60x at 400–450, so the ~400-byte crossover leaves 512
+  a margin, and a file that size costs under 150 tokens to read whole. `-b 0`
+  restores summarize-everything. An explicit item-level flag (`-k`, `-n`, `-s`,
+  `-l`, `--no-noise`, `--failures-only`, `-t`) still wins over the *default*,
+  because it names something in a summary and a file has no items; an explicit
+  `-b` wins over them, as before.
+
+- **A summary announces itself.** A text summary now opens with the line
+  `agr-summary: v1`, so a consumer can tell a summary from a passed-through file
+  without knowing the argv it passed. Machine-detectable in one `head -1 | grep`.
+
+- **`-o json` accepts passed-through files** as a tiny `"type": "file"` document
+  (`path`, `total_lines`, `total_bytes`, `contents`) instead of refusing to run,
+  so a mixed-size `-o json` run stays one parseable array. Summary documents
+  gained `"type": "summary"` for the same reason. A file that is not valid UTF-8
+  is summarized rather than wrapped there, because a JSON string cannot carry it
+  without substituting U+FFFD and reporting contents it does not have. An explicit
+  `-b` with `-o labels`/`offsets` is still refused: those are one record per item
+  and cannot represent a file.
 
 ### Fixed
 

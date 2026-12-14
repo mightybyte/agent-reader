@@ -53,6 +53,7 @@ Building from source needs Rust 1.85 or newer.
 
 ```
 $ agr src/Servant/API/Verbs.hs
+agr-summary: v1
 src/Servant/API/Verbs.hs (haskell) 225 lines, 47 items
   language=haskell
   [29 type, 9 instance, 4 pragma, 2 data, 1 module, 1 import, 1 class]
@@ -72,6 +73,7 @@ src/Servant/API/Verbs.hs (haskell) 225 lines, 47 items
 
 ```
 $ agr -l error ci.log
+agr-summary: v1
 ci.log (ci-log) 545210 lines, 5 items
   errors=106  warnings=4941  unique_errors=78  log_kind=cabal
   [5 error]
@@ -127,6 +129,7 @@ error it reports is the least informative line in the file. The actual failure
 entirely. The run summarizer instead emits a tree:
 
 ```
+agr-summary: v1
 ci-1283.log (gha) 6152 lines, 16 items
   conclusion=failure  failure_reason=drift: frontend/e2e/fixtures/seal.css is not a copy of ...
   jobs_failed=2  jobs_total=3
@@ -174,6 +177,7 @@ binary headers as items of their own.
 
 ```
 $ agr review-729db8e..949aea4.diff
+agr-summary: v1
 review-729db8e..949aea4.diff (diff) 1496 lines, 51 items
   added=265  binary=0  files=10  hunks=40  mode_changes=1  removed=122  renames=0
   [40 hunk, 10 file, 1 mode]
@@ -297,7 +301,7 @@ agr [OPTIONS] <PATH>...
   -s, --search <REGEX>     Keep only items whose own bytes match
   -x, --extract <SELECTOR> Print the exact bytes of matching item(s)
       --no-noise           Drop structural items (log sections, imports)
-  -b, --cat-below <BYTES>  Print files smaller than this verbatim, with no summary
+  -b, --cat-below <BYTES>  Print files smaller than this verbatim  [default: 512]
       --no-recursive       Do not descend into subdirectories
       --all-files          Include unknown extensions when walking
       --list-formats       Print formats and kinds
@@ -313,55 +317,105 @@ Paths may be files or directories. Directories are walked recursively, skipping
 build output (`.git`, `dist-newstyle`, `target`, `node_modules`, `vendor`, ...)
 and hidden files, and keeping only recognised extensions unless `--all-files`.
 
-## Small files: `-b` / `--cat-below`
+## Small files: the file itself instead of a summary
 
 A summary costs bytes: a header, a kind count, and one line per item. That is
-the right trade on a 6,000-line log and the wrong one on a 300-byte module,
-where the summary can easily be *longer* than the file it describes. The
-crossover depends on the caller — its token budget, and whether the summary is
-read by a person or fed straight back to a model — so it is stated rather than
-guessed:
+the right trade on a 6,000-line log and the wrong one on a 300-byte module, where
+the summary can easily be *longer* than the file it describes. So **files under
+512 bytes are printed verbatim by default**:
 
 ```
-$ agr -b 2048 src/tiny.rs     # 300 bytes: the file, verbatim
-$ agr -b 2048 src/huge.hs     # 4,000 lines: a summary
+$ agr src/tiny.rs             # 300 bytes: the file, verbatim
+$ agr src/huge.hs             # 4,000 lines: a summary
+$ agr small.txt -b 1024       # the same output as `agr small.txt`
 ```
+
+That default is measured rather than guessed. Across 1,057 real source and
+documentation files, the summary's size divided by the file's size is 1.55 at
+100–150 bytes, 0.99 at 200–250, 0.60 at 400–450 and 0.12 above 1.2 KB; the
+header alone is about a hundred bytes, which is half of a 250-byte file before a
+single item is listed. 512 is a round number past the ~400-byte crossover, so
+below it the summary is not merely useless but a *loss*. It is also a low floor:
+a file that size costs under 150 tokens to read whole, so passing it through can
+never be the expensive mistake.
 
 Under the limit the file's own bytes go to stdout and nothing else — no header,
-no counts, no added newline, no re-encoding. It is exactly `cat`, byte for byte,
-including a file whose bytes are not valid UTF-8. That is the point of the flag:
-a caller that pipes every read through `agr` spends no more on a small file than
-it would have reading the file directly, and gets the bytes rather than a
-description of them.
+no marker, no counts, no added newline, no re-encoding. It is exactly `cat`, byte
+for byte, including a file whose bytes are not valid UTF-8.
 
 The limit is **exclusive**: a file of exactly `N` bytes is summarized, so
-`-b 2048` reads as "smaller than 2048". Each file is decided on its own size, so
+`-b 1024` reads as "smaller than 1024". Each file is decided on its own size, so
 a directory walk passes through the small files and summarizes the large ones.
+`-b 0` turns passthrough off and summarizes everything, which is the old
+behaviour.
 
-Three things deliberately do not pass through:
+### Telling a summary from a file
+
+The same command now answers with either a summary or the file itself, so the
+answer says which it is. A text summary opens with one line:
+
+```
+$ agr src/huge.hs | head -1
+agr-summary: v1
+```
+
+A passed-through file never carries it — its bytes are the file's. So
+`head -1 | grep -q '^agr-summary: v1'` is the whole test.
+
+`-o json` carries the same distinction as a field, because a JSON stream cannot
+hold raw bytes without breaking. A summary is `"type": "summary"` with its
+`items`; a passed-through file is a deliberately tiny document instead of a
+refusal:
+
+```json
+{
+  "type": "file",
+  "path": "small.txt",
+  "total_lines": 2,
+  "total_bytes": 15,
+  "contents": "This is a test\n"
+}
+```
+
+`contents` is the file, always — there is no truncated variant, because a JSON
+string cannot carry a lossy prefix honestly. (A file that is not valid UTF-8
+therefore gets a summary under `-o json` rather than a wrapper that would have to
+substitute U+FFFD and call it the file; `-o text` has no such limit, since it
+copies raw bytes.) A multi-file `-o json` run is one parseable array of documents
+whatever the sizes of its files.
+
+### What does not pass through
 
 - **Binary files.** `agr`'s stdout is a text document — that is what lets a
   caller treat it as one — and a 200-byte PNG is still a PNG. Those keep the
   `skipped: binary` diagnostic and exit 1.
-- **`-o json`, `labels` and `offsets`.** Those streams are read by scripts that
-  treat every file the same way, and raw bytes in them make the stream
-  unparseable. Combining the flag with them is exit 2, not a flag that quietly
-  does nothing.
 - **`-x`.** Extraction names one item; answering with the whole file would be a
-  worse answer than the summary it replaced, not a cheaper one.
+  worse answer than the summary it replaced, not a cheaper one. It always wins,
+  explicit `-b` or not.
+- **`-o labels` and `-o offsets`.** Those are one record per *item*, so there is
+  no record a file could become. The default simply does not apply to them (the
+  summary is produced as usual); an *explicit* `-b` with them is exit 2, because
+  that is a contradiction the caller typed.
 
-Item filters (`-k`, `-n`, `-s`, `-l`, `--no-noise`, `--failures-only`, `-t`)
-have nothing to act on in a file that is not summarized, so they are reported as
-ignored on **stderr** — stdout stays byte-exact.
+### Precedence: a default loses to an instruction
+
+The item filters (`-k`, `-n`, `-s`, `-l`, `--no-noise`, `--failures-only`, `-t`)
+name something in the summary, so they only mean anything if a summary is
+produced. `agr -k function tiny.rs` must return functions, not the whole file:
+the default limit is the tool's convenience, and it loses to anything the caller
+actually typed. Pass `-b` explicitly to have it win instead.
+
+When a file does pass through while filters were given, they had nothing to act
+on, so they are reported as ignored on **stderr** — stdout stays byte-exact.
 
 One consequence worth stating: in a multi-file run, summarized files get a
 `==> path <==` header and passed-through files do not, because a header is
 exactly what "no decoration" rules out. If you need each file individually
 attributable, run `agr` once per file — which is how a `FILE_READ` replacement
-calls it anyway.
+calls it anyway, and `-o json` names every document either way.
 
-The library equivalent is `passthrough::applies(&source, limit)` and
-`passthrough::emit(&source, &mut out)`.
+The library equivalent is `passthrough::applies(&source, limit)`,
+`passthrough::emit(&source, &mut out)` and `output::to_json_file(&source)`.
 
 ## Selection and extraction
 
@@ -405,6 +459,7 @@ the half-open range `[start, end)` the item reports — so it filters on
 
 ```
 $ agr -s 'pi \* r' tests/fixtures/haskell/Basic.hs
+agr-summary: v1
 tests/fixtures/haskell/Basic.hs (haskell) 49 lines, 1 items
   language=haskell
   [1 function]

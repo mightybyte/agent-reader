@@ -257,6 +257,17 @@ impl Source {
         self.raw.len()
     }
 
+    /// True when the file is valid UTF-8, so [`Source::text`] is its bytes.
+    ///
+    /// The decoded text is identical to the file exactly when the offset map is
+    /// the identity, which is what this reports. Callers that hand `text` to
+    /// something that cannot carry a byte string — JSON, which is Unicode by
+    /// definition — check this first rather than substituting U+FFFD for each bad
+    /// byte and calling the result "the file".
+    pub fn is_valid_utf8(&self) -> bool {
+        self.map.is_identity()
+    }
+
     /// The raw file bytes, as read from disk.
     ///
     /// This is the coordinate space every [`Span`] indexes. Exposed so that

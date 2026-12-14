@@ -31,10 +31,37 @@ impl Format {
     }
 }
 
+// ---- the summary marker ----
+
+/// The token that marks a text rendering as an `agr` *summary*.
+///
+/// A summary is not the file. It is a header plus a list of items that point
+/// into the file, and a reader that mistakes it for the contents will believe it
+/// has read something it has not. Two things made that mistake possible:
+///
+/// * Passthrough has a default now, so the *same* command can answer with the
+///   file's bytes or with a summary. A caller cannot tell which it got from the
+///   argv it passed.
+/// * The header's first line is `<path> (<format>) …`, which is readable but not
+///   greppable: a machine has to know the shape of a path, a parenthesised word
+///   and a comma-separated count to be sure.
+///
+/// So the text rendering opens with one unambiguous line. Everything after it is
+/// the human-readable report, unchanged. A passed-through file never carries it:
+/// its bytes are the file's, which is the whole point of [`crate::passthrough`].
+///
+/// JSON has the same problem and a better solution, because it is already a
+/// document with keys: it carries `"type": "summary"` (see [`to_json`]), and
+/// passthrough answers with `"type": "file"` rather than refusing to run.
+pub const SUMMARY_MARKER: &str = "agr-summary: v1";
+
 // ---- JSON ----
 
 #[derive(Serialize)]
 struct JsonSummary<'a> {
+    /// `"summary"`, the machine-readable half of [`SUMMARY_MARKER`].
+    #[serde(rename = "type")]
+    doc_type: &'static str,
     path: &'a str,
     format: &'a str,
     total_lines: usize,
@@ -105,6 +132,7 @@ pub fn to_json(summary: &Summary, source: &Source) -> String {
     let total_bytes = summary.total_bytes.max(1);
     let items = summary.items.iter().map(|i| json_item(i, source)).collect();
     let out = JsonSummary {
+        doc_type: "summary",
         path: &summary.path,
         format: &summary.format,
         total_lines: summary.total_lines,
@@ -125,6 +153,48 @@ pub fn to_json(summary: &Summary, source: &Source) -> String {
         items,
     };
     serde_json::to_string_pretty(&out).expect("summary serialization cannot fail")
+}
+
+/// The `-o json` answer for a file printed verbatim instead of summarized.
+///
+/// A caller parsing a JSON stream cannot skip an entry: one raw file inside an
+/// array of summaries is not JSON any more. That was the reason `-b` refused to
+/// run with `-o json`, and the refusal made the flag unusable from the exact
+/// caller it exists for — a harness that pipes every read through `agr` and asks
+/// for JSON.
+///
+/// So a passed-through file still produces a document, a deliberately tiny one.
+/// `"type": "file"` says this is not a summary, and `contents` is the file, whole.
+/// It is small because its job is to be smaller than the summary it replaced: a
+/// wrapper of a dozen keys around a 300-byte file would defeat the point of
+/// passing it through.
+///
+/// `contents` is the file, byte for byte, and that holds unconditionally, which is
+/// what makes the document trustworthy. A JSON string is Unicode by definition, so
+/// a file that is not valid UTF-8 cannot round-trip through one; such a file is
+/// never wrapped (see [`crate::passthrough::applies_to_json`]) and gets a summary
+/// instead. There is deliberately no `truncated` field: `contents` is either the
+/// whole file or this document is not produced, and a flag that is always `false`
+/// invites a reader to wonder when it is `true`.
+pub fn to_json_file(source: &Source) -> String {
+    #[derive(Serialize)]
+    struct JsonFile<'a> {
+        #[serde(rename = "type")]
+        doc_type: &'static str,
+        path: String,
+        total_lines: usize,
+        total_bytes: usize,
+        contents: &'a str,
+    }
+
+    let out = JsonFile {
+        doc_type: "file",
+        path: source.display_name(),
+        total_lines: source.line_count(),
+        total_bytes: source.byte_len(),
+        contents: source.text(),
+    };
+    serde_json::to_string_pretty(&out).expect("file serialization cannot fail")
 }
 
 fn json_item<'a>(item: &'a Item, source: &'a Source) -> JsonItem<'a> {
@@ -165,6 +235,10 @@ fn json_item<'a>(item: &'a Item, source: &'a Source) -> JsonItem<'a> {
 
 pub fn to_text(summary: &Summary) -> String {
     let mut out = String::new();
+    // The marker leads, so a consumer can decide "summary or file?" by reading
+    // the first line. See `SUMMARY_MARKER` for why that question needs an
+    // answer at all.
+    let _ = writeln!(out, "{SUMMARY_MARKER}");
     let _ = writeln!(
         out,
         "{} ({}) {} lines, {} items",
@@ -311,6 +385,50 @@ mod tests {
         let start = item["bytes"][0].as_u64().unwrap() as usize;
         let end = item["bytes"][1].as_u64().unwrap() as usize;
         assert!(src[start..end].starts_with("foo :: Int"));
+    }
+
+    #[test]
+    fn text_opens_with_the_marker() {
+        let source = Source::from_text("module M where\nfoo = 1\n");
+        let s = Haskell.summarize(&source, &SummaryOptions::default());
+        let text = to_text(&s);
+        assert!(
+            text.starts_with(SUMMARY_MARKER),
+            "the marker must be the very first line: {text:?}"
+        );
+        // And it is exactly one line, so the header that follows is unchanged.
+        assert_eq!(text.lines().nth(1), Some(&*header_line(&s)));
+    }
+
+    #[test]
+    fn json_says_it_is_a_summary() {
+        let source = Source::from_text("module M where\n");
+        let s = Haskell.summarize(&source, &SummaryOptions::default());
+        let v: serde_json::Value = serde_json::from_str(&to_json(&s, &source)).unwrap();
+        assert_eq!(v["type"], "summary");
+    }
+
+    #[test]
+    fn json_file_wraps_the_contents() {
+        let source = Source::from_text("hello\n");
+        let v: serde_json::Value = serde_json::from_str(&to_json_file(&source)).unwrap();
+        assert_eq!(v["type"], "file");
+        assert_eq!(v["contents"], "hello\n");
+        assert_eq!(v["total_bytes"], 6);
+        // A file document must not look like a summary document.
+        assert!(v.get("items").is_none());
+        assert!(v.get("kinds").is_none());
+    }
+
+    /// The header line a summary prints, for asserting it is unchanged.
+    fn header_line(s: &crate::Summary) -> String {
+        format!(
+            "{} ({}) {} lines, {} items",
+            s.path,
+            s.format,
+            s.total_lines,
+            s.items.len()
+        )
     }
 
     #[test]
