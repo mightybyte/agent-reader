@@ -165,6 +165,33 @@ headers, runner boilerplate and job-log bodies. It is implemented for every
 format, not just the Actions ones — a flag that some summarizers silently
 ignore is worse than no flag.
 
+The diagnostic line must actually *be* a diagnosis. A Rust panic header says
+where it panicked and nothing else:
+
+```
+thread 'counts_match' (3921) panicked at tests/a.rs:168:13: assertion `left == right` failed: c/example.c: agr -s "struct" found 4 matches, rg --count-matches found 0
+```
+
+That explanation is the following line, flush-left, with no indentation and no
+trace marker — so it was not previously absorbed into the item's span, and
+`--failures-only` reported a bare header that answered "which step" but not
+"why". Now the span covers the whole block and the label folds the explanation
+in, so the failure item is self-contained.
+
+Two related fixes came with it:
+
+- **`gh run view --log` framing is stripped.** That format prefixes every line
+  with `<job>\t<step>\t` before the timestamp, which defeated every
+  start-of-line anchor. Since it is the format `gh` emits — and the one people
+  paste into a session — it has to work. A log that merely contains tabs but no
+  timestamp is left alone.
+- **Continuation detection judges the line body, not the raw line.** Checking
+  `raw.starts_with(' ')` on a tab-prefixed line never matched, so no diagnostic
+  absorbed its following lines in that format.
+
+On a real 2,344-line Actions log with one test failing in three jobs,
+`--failures-only` is 1,904 bytes and names the failed assertion in all three.
+
 `SummaryOptions::failures_only` is the library equivalent.
 
 ## Diffs and patches

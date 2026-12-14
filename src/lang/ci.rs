@@ -11,6 +11,19 @@
 //! `##[error]` workflow commands), GHC / rustc / gcc / clang diagnostics,
 //! Python tracebacks, and the common test-runner failure shapes.
 //!
+//! It also understands the framing `gh run view --log` emits — `<job>\t<step>\t`
+//! before every timestamped line — which is how a log usually reaches a reader
+//! in practice. Without stripping that prefix every pattern anchored at the
+//! start of a line misses, and a real failure is invisible.
+//!
+//! ## Rust panics carry their explanation
+//!
+//! A panic header says *where* it panicked, never *why*: the reason is the
+//! `assertion ...` line beneath it. A failure item's span covers the whole
+//! block, and its **label folds in that explanation**, because
+//! `--failures-only` reporting a bare header still leaves the reader opening the
+//! log to learn what broke.
+//!
 //! ## Deduplication
 //!
 //! A missing-import error in a shared header is reported once per translation
@@ -188,7 +201,54 @@ fn strip_timestamp(line: &str) -> &str {
             }
         }
     }
-    line
+    // `gh run view --log` prefixes every line with `<job>\t<step>\t`, and the
+    // timestamp follows that. Without this the prefix defeats every pattern
+    // anchored at the start of the line: a panic never matches, a diagnostic
+    // never matches, and continuation detection sees an unindented foreign
+    // line. This is the format `gh` produces and the one people actually paste
+    // into a session, so it has to work.
+    //
+    // The whole `<job>\t<step>\t` prefix is removed, not just the timestamp,
+    // because the job and step are already carried as item extras and repeating
+    // them in every label wastes the label budget.
+    strip_gh_log_prefix(line)
+}
+
+/// Strip a leading `gh run view --log` framing: `<job>\t<step>\t<timestamp>Z `.
+///
+/// Returns the remainder when the shape matches, otherwise `None`. Requires a
+/// timestamp after the tabs, so a log that merely contains tabs is untouched.
+fn strip_gh_log_prefix(line: &str) -> &str {
+    // Two tabs before the timestamp is the documented `gh` shape.
+    let first = match line.find('\t') {
+        Some(i) => i,
+        None => return line,
+    };
+    let rest = &line[first + 1..];
+    let second = match rest.find('\t') {
+        Some(i) => i,
+        None => return line,
+    };
+    let after = &rest[second + 1..];
+    if !starts_with_rfc3339(after) {
+        return line;
+    }
+    // Drop `YYYY-MM-DDTHH:MM:SS.nnnnnnnZ `.
+    match after.find(' ') {
+        Some(sp) if sp <= 33 => after[sp + 1..].trim_start(),
+        _ => after,
+    }
+}
+
+/// True when `s` begins with an RFC-3339 timestamp (`2026-12-13T20:40:40.58Z`).
+fn starts_with_rfc3339(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() > 19
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[10] == b'T'
+        && b[13] == b':'
+        && b[16] == b':'
 }
 
 fn scan(source: &Source, opts: &SummaryOptions) -> Vec<Found> {
@@ -285,7 +345,7 @@ fn scan(source: &Source, opts: &SummaryOptions) -> Vec<Found> {
             }
         }
 
-        if let Some(mut hit) = classify_line(trimmed, source, line_no, depth) {
+        if let Some(mut hit) = classify_line(trimmed, &lines, source, line_no, depth) {
             // Extend over an indented / trace continuation block so the span
             // covers the whole diagnostic, not just its first line.
             let end = if hit.multiline {
@@ -324,14 +384,21 @@ fn continuation_end(lines: &[&str], start: usize) -> usize {
     let mut end = start;
     let mut i = start + 1;
     while i < lines.len() && i - start <= MAX {
-        let t = lines[i].trim();
+        // Everything below must be judged on the line BODY, not the raw line.
+        // A `gh run view --log` line begins with `<job>\t<step>\t<timestamp>Z `,
+        // so it never *starts* with a space and never starts with `assertion`.
+        // `t` used to be `lines[i].trim()`, which kept the prefix and made
+        // every continuation check below silently miss.
+        let cleaned = strip_ansi(lines[i]);
+        let body = strip_timestamp(&cleaned);
+        let t = body.trim();
         if t.is_empty() {
             break;
         }
         if is_diagnostic_lead(t) {
             break;
         }
-        let indented = lines[i].starts_with(' ') || lines[i].starts_with('\t');
+        let indented = body.starts_with(' ') || body.starts_with('\t');
         if !indented && !looks_like_trace(t) {
             break;
         }
@@ -343,6 +410,17 @@ fn continuation_end(lines: &[&str], start: usize) -> usize {
 
 fn looks_like_trace(t: &str) -> bool {
     t.starts_with("at ")
+        // A Rust panic's explanation is flush-left, not indented:
+        //   thread 'x' panicked at tests/a.rs:168:13:
+        //   assertion `left == right` failed: c/example.c: agr found 4, rg found 0
+        //     left: 4
+        //    right: 0
+        // The `assertion ...` line carries the diagnosis and has no marker the
+        // other branches below would catch, so it is named explicitly.
+        || t.starts_with("assertion ")
+        || t.starts_with("assertion failed")
+        || t.starts_with("left:")
+        || t.starts_with("right:")
         || t.starts_with("File \"")
         || t.starts_with("Caused by")
         || t.starts_with("Traceback")
@@ -391,6 +469,22 @@ fn matches_process_failure(t: &str, pattern: &str) -> bool {
         return false;
     };
     let prefix = &t[..at];
+
+    // A Rust panic header is its own shape and must be recognized before the
+    // prose heuristics below, which are tuned for shell-style failures and
+    // reject it: the prefix `thread 'name' (1234) ` is long, contains spaces,
+    // and has no colon. That combination is exactly what those guards are
+    // built to refuse, so a panic used to be discarded outright — meaning the
+    // single most informative line in a failing Rust CI job was invisible.
+    //
+    // Three shapes, all anchored at the start so a quoted panic stays out:
+    //   thread 'main' panicked at src/lib.rs:1:1:
+    //   thread 'main' (1234) panicked at src/lib.rs:1:1:
+    //   panicked at src/lib.rs:1:1:
+    if pattern == "panicked at" && is_rust_panic_header(t) {
+        return true;
+    }
+
     // A `"` or backtick before the pattern means it is quoted text.
     if prefix.contains(['"', '`']) {
         return false;
@@ -420,7 +514,72 @@ fn matches_process_failure(t: &str, pattern: &str) -> bool {
     looks_like_program && !prefix.trim().contains(" mentions ")
 }
 
-fn classify_line(line: &str, source: &Source, line_no: usize, depth: u16) -> Option<Hit> {
+/// Is `t` a Rust panic header?
+///
+/// Accepts the shapes rustc emits, anchored at the start of the line so a log
+/// line *quoting* a panic (a commit message, a test fixture) is not mistaken
+/// for one. The optional `(tid)` appears in newer toolchains.
+fn is_rust_panic_header(t: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(concat!(
+            r"^(?:",
+            r"thread '[^']*'(?: \(\d+\))? panicked at \S+:\d+:\d+:?",
+            r"|panicked at \S+:\d+:\d+:?",
+            r")"
+        ))
+        .unwrap()
+    });
+    re.is_match(t)
+}
+
+/// The explanatory line that follows a Rust panic header.
+///
+/// `line_no` is 1-based, matching the rest of this module. Returns the first
+/// non-blank body line after the header when it looks like an explanation
+/// (`assertion ...`, `index out of bounds`, `called `Option::unwrap()` on a
+/// `None` value`, ...), collapsed to one line. `None` when the next line is
+/// unrelated, so a panic that is genuinely alone stays a one-line item.
+fn panic_explanation(lines: &[&str], line_no: usize) -> Option<String> {
+    // The `t` used for matching was already trimmed and timestamp-stripped, but
+    // `lines` here are raw, so re-strip rather than assume.
+    let raw = lines.get(line_no)?; // 1-based -> index of the NEXT line
+    let cleaned = strip_ansi(raw);
+    let body = strip_timestamp(&cleaned);
+    let t = body.trim();
+    if t.is_empty() {
+        return None;
+    }
+    // Only adopt lines that read as an explanation. A blank line, a new test
+    // result, or a workflow command means the panic carried no detail.
+    const LEADS: &[&str] = &[
+        "assertion ",
+        "assertion failed",
+        "index out of bounds",
+        "called `",
+        "attempt to ",
+        "unwrap() on",
+        "arithmetic overflow",
+        "slice index starts",
+        "byte index ",
+        "capacity overflow",
+        "not yet implemented",
+        "explicit panic",
+    ];
+    if LEADS.iter().any(|p| t.starts_with(p)) {
+        Some(truncate(&collapse(t), 160))
+    } else {
+        None
+    }
+}
+
+fn classify_line(
+    line: &str,
+    lines: &[&str],
+    source: &Source,
+    line_no: usize,
+    depth: u16,
+) -> Option<Hit> {
     let t = line.trim_start();
     if t.is_empty() {
         return None;
@@ -520,7 +679,25 @@ fn classify_line(line: &str, source: &Source, line_no: usize, depth: u16) -> Opt
         ("No such file or directory", "process"),
     ] {
         if matches_process_failure(t, pat) {
-            let msg = collapse(t);
+            // A panic header names *where* it panicked but not *why*. The why
+            // is the next non-blank line — `assertion `left == right` failed:
+            // c/example.c: agr -s "struct" found 4 matches, rg --count-matches
+            // found 0` — and on a real Actions log that is the only line that
+            // explains the failure. `--failures-only` reported the panic and
+            // stopped, so the reader still had to open the log to learn
+            // anything. Folding the explanation into the label makes the
+            // failure item self-contained.
+            let base = collapse(t);
+            let msg = if kind == "panic" {
+                // The header ends with `:` so the explanation reads as a
+                // continuation of it rather than as a new sentence.
+                match panic_explanation(lines, line_no) {
+                    Some(why) => format!("{base} {why}"),
+                    None => base,
+                }
+            } else {
+                base
+            };
             return Some(Hit {
                 found: Found {
                     kind: ItemKind::Error,
@@ -532,7 +709,10 @@ fn classify_line(line: &str, source: &Source, line_no: usize, depth: u16) -> Opt
                     files: Vec::new(),
                     extras: vec![("source", kind.to_string())],
                 },
-                multiline: false,
+                // Only the panic absorbs a block: the other process failures
+                // here (`command not found`, `No such file or directory`) are
+                // single-line events that say everything they have to say.
+                multiline: kind == "panic",
             });
         }
     }
@@ -1361,5 +1541,109 @@ test result: FAILED. 11 passed; 1 failed; 0 ignored
         assert_eq!(s.items.len(), 3);
         assert!(s.items.iter().all(|i| i.kind == ItemKind::Error));
         assert_eq!(s.metadata.get("errors").map(String::as_str), Some("3"));
+    }
+
+    // ── gh run view --log: panic diagnosis ────────────────────────────────
+    //
+    // Regression tests for the format `gh run view --log` produces, which is
+    // what people actually paste into a session: every line carries
+    // `<job>\t<step>\t<timestamp>Z `. Two separate bugs hid real failures:
+    //
+    //   1. the prefix was never stripped, so a line never *started* with
+    //      anything a pattern recognized;
+    //   2. continuation detection judged indentation on the raw line, so the
+    //      `assertion ...` line after a panic looked unrelated.
+    //
+    // Together they made `--failures-only` report a Rust test panic as a bare
+    // header with no explanation — the one line that says what broke.
+
+    const GH_LOG: &str = concat!(
+        "coverage\tRun tests under coverage\t2026-12-13T20:40:39.1000000Z running 3 tests\n",
+        "coverage\tRun tests under coverage\t2026-12-13T20:40:40.5831021Z test counts_match ... ok\n",
+        "coverage\tRun tests under coverage\t2026-12-13T20:40:40.5831321Z thread 'counts_match' (3921) panicked at tests/a.rs:168:13:\n",
+        "coverage\tRun tests under coverage\t2026-12-13T20:40:40.5832330Z assertion `left == right` failed: c/example.c: agr found 4 matches, rg found 0\n",
+        "coverage\tRun tests under coverage\t2026-12-13T20:40:40.5832916Z   left: 4\n",
+        "coverage\tRun tests under coverage\t2026-12-13T20:40:40.5833128Z  right: 0\n",
+        "coverage\tRun tests under coverage\t2026-12-13T20:40:40.5900000Z test result: FAILED. 2 passed; 1 failed\n",
+    );
+
+    #[test]
+    fn gh_run_view_prefix_is_stripped() {
+        // The timestamp is what follows the two tabs; the job and step are
+        // carried as item extras and must not be repeated in the label.
+        assert_eq!(
+            strip_timestamp("coverage\tRun tests\t2026-12-13T20:40:40.5Z hello world"),
+            "hello world"
+        );
+        // A log that merely contains tabs but no timestamp is left alone.
+        let plain = "col1\tcol2\tsomething";
+        assert_eq!(strip_timestamp(plain), plain);
+    }
+
+    #[test]
+    fn rust_panic_in_gh_log_is_found() {
+        let s = summarize(GH_LOG);
+        let p = s
+            .items
+            .iter()
+            .find(|i| i.kind == ItemKind::Error && i.label.contains("panicked at"))
+            .expect("the panic must be reported");
+        // One line is where it panicked; the span must also cover the why.
+        assert_eq!(
+            (p.first_line, p.last_line),
+            (3, 6),
+            "span must absorb the assertion block"
+        );
+    }
+
+    #[test]
+    fn panic_label_carries_the_diagnosis() {
+        // The point of the change: the failure item is self-contained. A reader
+        // of `--failures-only` should not have to open the log to learn why.
+        let s = summarize(GH_LOG);
+        let p = s
+            .items
+            .iter()
+            .find(|i| i.label.contains("panicked at"))
+            .expect("the panic must be reported");
+        assert!(
+            p.label.contains("assertion `left == right` failed"),
+            "label must carry the assertion text, got: {}",
+            p.label
+        );
+        assert!(
+            p.label.contains("found 4 matches"),
+            "label must carry the concrete counts, got: {}",
+            p.label
+        );
+    }
+
+    #[test]
+    fn a_lone_panic_keeps_a_one_line_label() {
+        // No explanation follows, so do not invent one.
+        let src = "2026-12-13T00:00:00Z thread 'x' (7) panicked at src/a.rs:1:1:\n\
+                   2026-12-13T00:00:01Z test result: FAILED. 0 passed; 1 failed\n";
+        let s = summarize(src);
+        let p = s
+            .items
+            .iter()
+            .find(|i| i.label.contains("panicked at"))
+            .expect("the panic must be reported");
+        assert!(
+            !p.label.contains("assertion "),
+            "no explanation to fold in, got: {}",
+            p.label
+        );
+    }
+
+    #[test]
+    fn a_quoted_panic_is_not_a_failure() {
+        // A commit message or fixture quoting a panic is not a CI failure.
+        let src = "2026-12-13T00:00:00Z commit body says \"thread 'x' panicked at src/a.rs:1:1:\"\n";
+        let s = summarize(src);
+        assert!(
+            !s.items.iter().any(|i| i.label.contains("panicked at")),
+            "quoted panic must not be reported as a failure"
+        );
     }
 }
