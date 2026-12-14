@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -6,6 +7,7 @@ use clap::{Parser, ValueEnum};
 
 use agent_reader::item::{ItemKind, Severity};
 use agent_reader::output::{self, Format};
+use agent_reader::passthrough;
 use agent_reader::search::Search;
 use agent_reader::select::{self, Selector};
 use agent_reader::summarize::{self, SummaryOptions};
@@ -96,6 +98,30 @@ struct Cli {
     /// List the known formats and item kinds, then exit.
     #[arg(long)]
     list_formats: bool,
+
+    /// Print files smaller than this many bytes verbatim, with no summary.
+    ///
+    /// Summarizing only pays off on a file big enough that the summary is
+    /// smaller than the file. Below some size the header, the kind counts and
+    /// one line per item cost more than the content they describe, and the
+    /// reader would have been better off with the file. That size depends on
+    /// the caller — its token budget, and whether the summary would be read by
+    /// a human or fed straight back to a model — so it is stated here rather
+    /// than guessed at.
+    ///
+    /// Under the limit the file's own bytes go to stdout and nothing else: no
+    /// header, no counts, no added newline, no re-encoding. It is exactly
+    /// `cat`. The comparison is exclusive, so a file of exactly this many bytes
+    /// is summarized. Binary files never pass through; they keep their
+    /// `skipped: binary` diagnostic.
+    ///
+    /// Text output only. `-o json`, `labels` and `offsets` are read by scripts
+    /// that treat every file the same way, and raw bytes in that stream make it
+    /// unparseable — so combining the flag with them is an error rather than a
+    /// flag that is silently ignored. `-x` likewise wins: it names one item, and
+    /// answering with the whole file would be a worse answer, not a cheaper one.
+    #[arg(short = 'b', long, value_name = "BYTES")]
+    cat_below: Option<usize>,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
@@ -179,6 +205,33 @@ fn run() -> Result<ExitCode> {
         }),
     };
 
+    // A passed-through file writes its own bytes to stdout. That is a different
+    // document from the one `-o json|labels|offsets` promises, and a caller
+    // parsing a JSON stream cannot skip it — so refuse the combination up front
+    // rather than emit a stream that is half JSON and half raw file.
+    if cli.cat_below.is_some() && cli.out != OutFormat::Text {
+        bail!("--cat-below writes raw file bytes; it cannot be combined with -o json, labels or offsets");
+    }
+
+    // A passed-through file has no items for these to act on, so they apply to
+    // nothing. Silently ignoring a flag is worse than no flag, but erroring
+    // would make the flag unusable from a wrapper that always passes `-k` — so
+    // say so on stderr. Stdout stays byte-exact, which is the contract; stderr
+    // costs the caller no context.
+    let dropped: Vec<&str> = [
+        (!cli.kinds.is_empty()).then_some("-k"),
+        cli.max_items.is_some().then_some("-n"),
+        cli.search.is_some().then_some("-s"),
+        cli.log_level.is_some().then_some("-l"),
+        cli.no_noise.then_some("--no-noise"),
+        cli.failures_only.then_some("--failures-only"),
+        cli.format_type.is_some().then_some("-t"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let mut noticed = false;
+
     let opts = SummaryOptions {
         kinds: parse_kinds(&cli.kinds)?,
         max_items: cli.max_items,
@@ -219,6 +272,31 @@ fn run() -> Result<ExitCode> {
         } else {
             Source::from_path(path)?
         };
+
+        // Pass a small file through instead of summarizing it. Before format
+        // detection, because a passed-through file needs no summarizer at all:
+        // that is the whole point of the flag.
+        //
+        // `-x` wins over passthrough. Extraction asks for a *named* item's
+        // bytes; answering with the whole file would be a worse answer than the
+        // summary it replaced, not a cheaper one.
+        if cli.extract.is_none() && passthrough::applies(&source, cli.cat_below) {
+            // `print!` and a raw handle share stdout's buffer, but ordering
+            // between them is only guaranteed if the text written so far is
+            // flushed before the bytes go out.
+            if !noticed && !dropped.is_empty() {
+                eprintln!(
+                    "agr: --cat-below: {} ignored for passed-through files (no items to act on)",
+                    dropped.join(", ")
+                );
+                noticed = true;
+            }
+            let _ = std::io::stdout().flush();
+            let mut out = std::io::stdout().lock();
+            passthrough::emit(&source, &mut out).context("writing passthrough output")?;
+            let _ = out.flush();
+            continue;
+        }
 
         let summarizer = match &cli.format_type {
             Some(name) => match summarize::by_name(name) {

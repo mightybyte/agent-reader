@@ -297,6 +297,7 @@ agr [OPTIONS] <PATH>...
   -s, --search <REGEX>     Keep only items whose own bytes match
   -x, --extract <SELECTOR> Print the exact bytes of matching item(s)
       --no-noise           Drop structural items (log sections, imports)
+  -b, --cat-below <BYTES>  Print files smaller than this verbatim, with no summary
       --no-recursive       Do not descend into subdirectories
       --all-files          Include unknown extensions when walking
       --list-formats       Print formats and kinds
@@ -311,6 +312,56 @@ agr [OPTIONS] <PATH>...
 Paths may be files or directories. Directories are walked recursively, skipping
 build output (`.git`, `dist-newstyle`, `target`, `node_modules`, `vendor`, ...)
 and hidden files, and keeping only recognised extensions unless `--all-files`.
+
+## Small files: `-b` / `--cat-below`
+
+A summary costs bytes: a header, a kind count, and one line per item. That is
+the right trade on a 6,000-line log and the wrong one on a 300-byte module,
+where the summary can easily be *longer* than the file it describes. The
+crossover depends on the caller — its token budget, and whether the summary is
+read by a person or fed straight back to a model — so it is stated rather than
+guessed:
+
+```
+$ agr -b 2048 src/tiny.rs     # 300 bytes: the file, verbatim
+$ agr -b 2048 src/huge.hs     # 4,000 lines: a summary
+```
+
+Under the limit the file's own bytes go to stdout and nothing else — no header,
+no counts, no added newline, no re-encoding. It is exactly `cat`, byte for byte,
+including a file whose bytes are not valid UTF-8. That is the point of the flag:
+a caller that pipes every read through `agr` spends no more on a small file than
+it would have reading the file directly, and gets the bytes rather than a
+description of them.
+
+The limit is **exclusive**: a file of exactly `N` bytes is summarized, so
+`-b 2048` reads as "smaller than 2048". Each file is decided on its own size, so
+a directory walk passes through the small files and summarizes the large ones.
+
+Three things deliberately do not pass through:
+
+- **Binary files.** `agr`'s stdout is a text document — that is what lets a
+  caller treat it as one — and a 200-byte PNG is still a PNG. Those keep the
+  `skipped: binary` diagnostic and exit 1.
+- **`-o json`, `labels` and `offsets`.** Those streams are read by scripts that
+  treat every file the same way, and raw bytes in them make the stream
+  unparseable. Combining the flag with them is exit 2, not a flag that quietly
+  does nothing.
+- **`-x`.** Extraction names one item; answering with the whole file would be a
+  worse answer than the summary it replaced, not a cheaper one.
+
+Item filters (`-k`, `-n`, `-s`, `-l`, `--no-noise`, `--failures-only`, `-t`)
+have nothing to act on in a file that is not summarized, so they are reported as
+ignored on **stderr** — stdout stays byte-exact.
+
+One consequence worth stating: in a multi-file run, summarized files get a
+`==> path <==` header and passed-through files do not, because a header is
+exactly what "no decoration" rules out. If you need each file individually
+attributable, run `agr` once per file — which is how a `FILE_READ` replacement
+calls it anyway.
+
+The library equivalent is `passthrough::applies(&source, limit)` and
+`passthrough::emit(&source, &mut out)`.
 
 ## Selection and extraction
 

@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`-b`, `--cat-below <BYTES>`**: print files smaller than `N` bytes verbatim
+  instead of summarizing them. A summary costs a header, a kind count and a line
+  per item, so on a small file it can be longer than the file it describes; below
+  a size the caller chooses, `agr` now emits the file's own bytes and nothing
+  else — exactly `cat`, including invalid UTF-8 and a missing trailing newline.
+  The limit is exclusive, and each file is decided independently, so a directory
+  walk passes through its small files and summarizes its large ones. Binary files
+  never pass through (stdout is always a text document), and `-o json`/`labels`/
+  `offsets` and `-x` take precedence over it.
+
+### Fixed
+
+- A valid UTF-8 file long enough for the 8 KiB sniff budget to cut through a
+  multi-byte character was classified as binary and skipped with exit 1. The
+  fall-through arm of `looks_like_text` re-tested "mostly invalid" instead of
+  accepting the file; a truncated sequence has no `error_len`, so any such file
+  reached it and was rejected for being long.
+
 ## [0.1.0] — initial release
 
 The first release. `agr` reads a file's structure instead of its contents: it
