@@ -284,6 +284,59 @@ inside the one big section, so every per-item IoU is small by construction. The
 metric is a sanity check across formats, not a target for a format whose items
 nest inside one region.
 
+## Markdown outline depth
+
+A Markdown summary is a *cut* through the document's heading tree, so how deep
+that cut sits is a product decision, not a detail. The rule in place until now
+took the shallowest heading level present. Measured on **7,029 Markdown files**
+of 30+ lines from a developer's `~/code`, with fenced and setext headings
+handled exactly as the scanner handles them:
+
+| rule | one-item summary | largest section > ¼ of file | median items |
+| --- | ---: | ---: | ---: |
+| shallowest level present (previous) | 90.2% | 98.3% | 1 |
+| descend to a fixed ≥3 items | 1.1% | 66.4% | 9 |
+| descend while the largest section exceeds ½ the file | 1.1% | 55.3% | 10 |
+| descend while the largest section exceeds ¼ the file | 1.1% | 23.6% | 14 |
+| **minimise `largest_section + items`** (shipped) | **1.1%** | **25.7%** | **15** |
+
+The first row is the defect: **nine documents in ten** summarized as one item,
+which is the file's own title and nothing else. Most real Markdown has exactly
+one `#`, so a rule anchored to the H1 cannot navigate it.
+
+The fixed-threshold rules are close, but they take a threshold that has to be
+justified separately and that fires identically on a 40-line file and a 4,000-line
+one. The cost model needs no threshold: its two terms are the answer to one
+question asked twice — what the reader is committed to after picking an item
+(`largest_section`) and what the summary costs to pick from (`items`).
+
+**Weights do not matter.** Sweeping the per-item cost over 0.5, 1, 1.5, 2 and 3
+on the full corpus gives single-item rates of 5.3%, 5.3%, 5.3%, 6.1% and 6.3%
+over *all* file sizes, and median outlines of 15, 15, 14, 13 and 12 items. The
+choice of unit moves nothing, which is what makes 1.0 defensible rather than
+arbitrary.
+
+**There is no maximum item count, and a cap was measured out.** Refusing an
+outline over 40 items and falling back to `text` was the first design. It fails
+in both directions:
+
+- Falling back *multiplies* the summary. `openclaw/docs/help/faq.md` (2,990
+  lines) has a 194-item heading outline; the paragraph fallback produces **1,035**
+  items. The guard meant to bound the length made it 5× worse.
+- Every long outline is long because the document is dense in headings. Where a
+  shorter cut exists it is much worse: `faq.md`'s best cut under 40 items is 22
+  items leaving a **710-line** section, against 194 items leaving a 190-line
+  section. Truncating at 40 would hide 154 real sections to save 154 lines of
+  table of contents.
+
+The cost model already bounds the tail, because `items` is one of its two terms:
+a 16,800-line reference file with 783 headings is held at a 172-item outline,
+where "descend until sections are small" drives it to 581. What remains long is
+long for a reason.
+
+After the change, the real binary over the same 7,039 files reports **0.1%**
+single-item summaries, **0** empty summaries and a mean of 18.9 items per file.
+
 ## Real corpora
 
 Beyond unit tests, the summarizers were run against real corpora:
@@ -293,7 +346,12 @@ Beyond unit tests, the summarizers were run against real corpora:
   no overlapping spans.
 - **200 real logs**, 541 items: every span starts at a line boundary and every
   reported line number points inside its span.
-- **300 real Markdown files**, 382 items: every heading span contains its marker.
+- **7,038 real Markdown files** through `cargo run --release --example
+  invariants`: **zero** span-invariant violations. Before the empty-heading fix
+  below, 39 files had items with empty labels — the count recorded further down
+  this file, which is now cleared. The outline depth each of these files is
+  summarized at was measured separately, on the 7,029 of them of 30+ lines; see
+  [Markdown outline depth](#markdown-outline-depth).
 - **2,762 real Python files**, 31,817 items: zero violations of any span
   invariant — every span in range, starting on its own line, nested or disjoint
   from every other, with no whitespace-only gap between items.

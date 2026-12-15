@@ -95,7 +95,7 @@ ci.log (ci-log) 545210 lines, 5 items
 | `nix` | `.nix` | attributes of the file's attribute set (dotted paths flattened, `extras.attr` holding the path), `let` bindings as `const` nested under the attribute that owns them, `inherit` runs as `attr` with `extras.inherit`, `import ./x.nix` as `import`, the file-level argument set folded into the first item |
 | `python` | `.py`, `.pyi`, `.pyw` | the module and class docstrings, functions (`def` and `async def`), classes and their methods, module-level `CONSTANT =`, the import block, the `if __name__ == "__main__":` guard |
 | `rust` | `.rs` | `use` (grouped), `mod`, `struct`, `enum`, `trait`, `impl` with the trait/type in the label, `fn`, `type`, `const`, `static`, `macro_rules!`, with attributes and doc comments folded into the item they annotate and `fn`s nested under their `impl` |
-| `markdown` | `.md`, `.markdown`, `.mdx`, content | headings |
+| `markdown` | `.md`, `.markdown`, `.mdx`, content | the heading outline, cut at a depth chosen per document, or paragraphs when the document has no usable outline |
 | `diff` | `.diff`, `.patch`, content | files, hunks, renames, mode changes, binary files |
 | `json` | `.json`, `.jsonl`, `.ndjson`, content (a real parse) | top-level keys (JSON object), sampled array elements, or the key union across a JSONL file's first 100 records |
 | `shell` | `.sh`, `.bash`, `.zsh`, `.ksh`, `.ash`, `.bats`, or a shell shebang | functions, `case` arms, the include block, top-level command runs, comment banners |
@@ -628,6 +628,33 @@ are read from the original bytes.
 
 The trade-off is honest: this reports declarations, not semantics. It will not
 tell you that `foo` calls `bar`.
+
+### Markdown is summarized at a depth, not at a level
+
+A Markdown document is a tree and a summary is a cut through it. The obvious cut
+— "take the top-level headings" — is wrong for most real files, because most
+real files have exactly one `#` and put everything under it. Measured on 7,029
+Markdown files of 30+ lines, that rule summarized **90%** of them as a single
+item: the title, and nothing else.
+
+A cut is chosen per document by a cost model instead. Each candidate depth
+partitions the document into sections, and two numbers describe what a reader
+pays at that depth: the largest section, which they read anyway if they pick the
+worst item, and the item count, which is what the summary itself costs them to
+read first. The depth minimising their sum wins. That takes the single-item rate
+from 90.2% to 1.8%.
+
+There is no maximum item count, deliberately. A cap was tried and measured out:
+on `faq.md` the paragraph fallback produces **1,035** items where the heading
+outline produces 194, and every shorter cut of that document leaves a section
+five times larger than the outline it replaces. Item count is already one of the
+cost model's two terms, which is what keeps a 783-heading file to a 172-item
+outline.
+
+A document with nothing to cut — no headings, or one — falls back to the
+paragraph segmentation the `text` format uses, and says so in
+`metadata.selection`. Before this, a lone H1 produced a one-item summary and a
+heading-less document produced **zero** items with exit 0.
 
 ### Masking before matching
 

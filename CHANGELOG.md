@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Markdown summaries are cut at a per-document depth instead of at the top
+  heading level.** A Markdown document is a tree, and the old rule — "take the
+  H1s, or the shallowest level present" — picked the wrong cut for most real
+  files, because most real files have exactly one `#` and put every section
+  under it. Measured on **7,029 Markdown files** of 30+ lines, that rule
+  summarized **90.2%** of them as a *single item*: the document's own title,
+  with nothing else in it. A summary that renames the file is not a summary.
+
+  The depth is now chosen by a cost model. Each candidate depth partitions the
+  document into sections, and two numbers say what a reader pays at that depth:
+  the **largest section** (they read it anyway if they pick the worst item) and
+  the **item count** (the summary's own cost). The depth minimising
+  `largest + 1.0 * items` wins, ties going to the shallower cut. On the same
+  corpus this moves the single-item rate from **90.2% to 1.8%** without a tail:
+  the median outline is 15 items and cost-model weights from 0.5 to 3 agree
+  within a point, so the unit is not load-bearing. `metadata.selection` is now
+  `adaptive` (was `h1` / `highest-level`), `metadata.level` names the chosen
+  depth (was `metadata.min_level`), and `headings_total` is unchanged.
+
+- **A Markdown document with no usable outline is segmented by paragraph**
+  rather than summarized as one item or as nothing. A document with no headings
+  used to produce **zero** items with exit 0 — a summary that says nothing at
+  all — and a document with a lone H1 produced a one-item summary naming it.
+  Both now run through the `text` fallback, which segments by paragraphs and
+  carries its own `confidence` / `segmentation` metadata. `metadata.selection`
+  is `text-fallback` there, and `format` stays `markdown`, because that is what
+  the file is and what `-t markdown` asked for.
+
+  This is the one case that reaches the fallback: a document whose headings do
+  offer a choice keeps a heading outline even when it is long. A cap on item
+  count was tried and measured out — on `faq.md` the paragraph fallback produces
+  **1,035** items where the heading outline produces 194 — so there is no
+  maximum.
+
 ### Added
 
 - **`-b`, `--cat-below <BYTES>`**: print files smaller than `N` bytes verbatim
@@ -45,6 +81,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and cannot represent a file.
 
 ### Fixed
+
+- **A bare `###` produced an item with an empty label.** An ATX heading marker
+  followed by nothing — a section break someone left behind, or a lone `#` in a
+  YAML comment block — became a heading item whose label was `""`. That violates
+  the label invariant (`tests/properties.rs` P6, `examples/invariants`): an item's
+  label is its selector key, so an empty label cannot be selected, and `-o
+  labels` emitted a blank line. Such a marker is now skipped rather than
+  emitted. Two real files in a `~/code` walk hit this, and clearing it brought
+  **7,038 Markdown files to zero span-invariant violations** — the 39
+  empty-label violations recorded in `docs/verification.md` were this defect.
 
 - `pass-through-below` did not compile: the `-b` code path in `src/main.rs`
   called `.context(..)` on a `std::io::Result` without `anyhow::Context` in

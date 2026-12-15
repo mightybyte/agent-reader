@@ -116,7 +116,12 @@ fn items_cover_line(
         .items
         .iter()
         .filter(|i| i.first_line <= line && line <= i.last_line)
-        .map(|i| (i.span.start.max(line_span.start), i.span.end.min(line_span.end)))
+        .map(|i| {
+            (
+                i.span.start.max(line_span.start),
+                i.span.end.min(line_span.end),
+            )
+        })
         .filter(|(a, b)| a < b)
         .collect();
     if covered.is_empty() {
@@ -598,16 +603,23 @@ fn p8_extraction_returns_the_span_bytes() {
 /// to fail this too — neither consulted `SummaryOptions::kinds`, so `-k error`
 /// on a run log printed every job, step and warning as if the flag were absent
 /// — and both are fixed. What remains is Markdown, and it is a different kind
-/// of defect: `Markdown::summarize` level-filters to the top-level outline when
-/// `kinds` does not name `heading`, so `-k heading` *widens* the result (1 item
-/// to 5 on `markdown/Guide.md`) where every other format narrows. The invariant
-/// this test encodes is that a kind filter is a faithful subsequence of the
-/// unfiltered summary, and `-k heading` breaks it by returning more than the
-/// default did.
+/// of conflict: `Markdown::summarize` picks a *depth* per document, so the
+/// default summary is a cut through the heading tree, while `-k heading` names
+/// the kind and asks for every heading there is. On `markdown/NoH1.md` the
+/// default cut is 2 headings and `-k heading` returns all 3.
 ///
-/// Left ignored rather than papered over: making it pass means either emitting
-/// every heading by default (a visible change to what `agr README.md` prints)
-/// or dropping the outline, and that is a product decision, not a bug fix.
+/// The invariant this test encodes is that a kind filter is a faithful
+/// subsequence of the unfiltered summary. That holds for every format whose
+/// default summary contains every item of every kind it emits. Markdown's
+/// default cannot: choosing a depth is the whole point of the format, and a
+/// flag that named `heading` while returning only the selected depth would be
+/// lying about what it selects.
+///
+/// Left ignored rather than papered over. Making it pass means either emitting
+/// every heading by default — which would undo the depth selection that takes
+/// the one-item-summary rate from 90% to 1.8% — or making `-k heading` mean
+/// "the selected cut", which contradicts the flag. It is a product decision
+/// about what `-k` means on a format whose default is a choice, not a bug fix.
 /// Run with `cargo test -- --ignored` to see the current failure.
 #[ignore = "defect: markdown -k heading widens instead of narrowing (outline default)"]
 #[test]
