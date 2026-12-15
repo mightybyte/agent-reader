@@ -184,10 +184,28 @@ fn every_listed_kind_is_accepted_by_k() {
         );
     }
     for kind in [
-        "job", "step", "interface", "method", "const", "export", "declare", "struct", "impl",
-        "trait", "mod", "macro", "static", "file", "hunk", "main", "doc",
+        "job",
+        "step",
+        "interface",
+        "method",
+        "const",
+        "export",
+        "declare",
+        "struct",
+        "impl",
+        "trait",
+        "mod",
+        "macro",
+        "static",
+        "file",
+        "hunk",
+        "main",
+        "doc",
     ] {
-        assert!(kinds.iter().any(|k| k == kind), "{kind} is missing from {kinds:?}");
+        assert!(
+            kinds.iter().any(|k| k == kind),
+            "{kind} is missing from {kinds:?}"
+        );
     }
 }
 
@@ -209,7 +227,10 @@ fn kind_names_are_listed_once() {
         .collect();
     let mut seen = std::collections::BTreeSet::new();
     for kind in &kinds {
-        assert!(seen.insert(*kind), "{kind} is listed more than once in {kinds:?}");
+        assert!(
+            seen.insert(*kind),
+            "{kind} is listed more than once in {kinds:?}"
+        );
     }
 }
 
@@ -475,7 +496,13 @@ fn typescript_files_are_summarized_and_filterable() {
     );
     assert!(out.stdout.contains("SessionPool"), "{}", out.stdout);
 
-    let funcs = run(&["-k", "function", "-o", "labels", &path("javascript/session.ts")]);
+    let funcs = run(&[
+        "-k",
+        "function",
+        "-o",
+        "labels",
+        &path("javascript/session.ts"),
+    ]);
     assert_eq!(funcs.status, 0, "stderr: {}", funcs.stderr);
     let labels: Vec<&str> = funcs
         .stdout
@@ -543,7 +570,8 @@ fn python_extraction_includes_the_decorator() {
     let out = run(&["-x", "SessionConfig", &path("python/service.py")]);
     assert_eq!(out.status, 0, "stderr: {}", out.stderr);
     assert!(
-        out.stdout.starts_with("@dataclass(frozen=True)\nclass SessionConfig:"),
+        out.stdout
+            .starts_with("@dataclass(frozen=True)\nclass SessionConfig:"),
         "{:?}",
         &out.stdout[..60.min(out.stdout.len())]
     );
@@ -794,9 +822,13 @@ fn type_flag_forces_a_summarizer() {
         "forced markdown summarization should produce the heading outline: {}",
         forced.stdout
     );
+    // The outline is cut at the depth the cost model picks, which for a document
+    // this flat is `##`: `## Two` is a real section and is shown. What `-t`
+    // guarantees is that the *markdown* summarizer ran, not which level it cut
+    // at — that decision belongs to the summarizer and is measured there.
     assert!(
-        !forced.stdout.contains("Two"),
-        "the default outline is the H1 set, so `## Two` is not shown: {}",
+        forced.stdout.contains("Two"),
+        "the chosen cut includes the `##` section: {}",
         forced.stdout
     );
 
