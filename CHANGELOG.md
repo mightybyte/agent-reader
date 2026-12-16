@@ -58,6 +58,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The HTML summarizer makes two forward passes instead of building the element
+  tree.** `agr` stands in for `cat` and `grep`, and neither of those loads a file
+  to describe it, so the summarizer no longer does either. The whole-document
+  arena, the candidate list and the cut model's node list are gone; in their place
+  one scan accumulates the document-level counts *and* what the depth decision
+  needs, and a second scan reports the elements the cut keeps. Memory is the open
+  element stack (the nesting depth) plus at most 200 items, independent of element
+  count.
+
+  Measured, release build, peak RSS:
+
+  | file | before | after |
+  | --- | ---: | ---: |
+  | 50 MB HTML, 124,000 sections | 435 MB | **71 MB** |
+  | 200 MB HTML, 496,000 sections | 1,704 MB | **252 MB** |
+
+  The depth is still chosen in one pass because a level's cost is two aggregate
+  numbers: the count of nodes at `level <= L` (a histogram prefix sum) and the
+  largest region among them (one cursor and one running maximum per level, since
+  in pre-order the next kept node is the next open one). No behaviour changed —
+  every fixture summary is byte-identical, and output matches the previous
+  implementation on a 240-comparison sweep of real HTML files.
+
+- **`Source` no longer keeps two copies of a valid UTF-8 file.** It held the raw
+  bytes *and* a decoded `String` that was byte-identical to them, so every read
+  cost the file twice for the whole run. The `String` is now the record when the
+  file is valid UTF-8, and the raw bytes are kept only for files that are not,
+  where a `String` cannot hold them. This is one buffer instead of two for every
+  format, not just HTML: on a 50 MB file the floor dropped from 196 MB to 97 MB,
+  and it is why the HTML numbers above reach 71 MB rather than 171 MB.
+
 - **Markdown summaries are cut at a per-document depth instead of at the top
   heading level.** A Markdown document is a tree, and the old rule — "take the
   H1s, or the shallowest level present" — picked the wrong cut for most real
@@ -139,6 +170,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `-k type Foo.ts` missed every type alias: a filter that answered wrongly
   instead of erroring. A name now expands to every kind that spells it, in `-k`
   and in the `kind:` selector alike.
+- **A depth that first appeared late understated its largest region, and moved
+  the cut.** Streaming the cut computation exposed a bug the node-list version
+  could not have: a nesting level does not exist until a node at that level does,
+  so a level created halfway through a document started its cursor and its running
+  maximum empty, and every region already closed was invisible to it. `largest`
+  then came out far too small and the cost model descended into a region that was
+  not small — on `bash.html` (6,823 elements) it chose level 4 where the reference
+  chose 3, a different outline from the same document. A level's nodes are all
+  kept at deeper levels, so a new level now inherits the innermost existing
+  level's cursor and maximum wholesale.
+
+  This is the bug that the rewrite's own test suite did not catch, because the
+  fixtures are small and uniform. It was found by diffing the new binary's output
+  against the old one over every HTML file on the machine: 8 of 60 differed.
+  `accumulated_cuts_match_the_reference_model` and
+  `a_late_first_depth_inherits_what_it_missed` now pin it.
+
 - **A self-closing tag with no attributes hung the HTML scanner.** `attributes`
   read a name, found none ahead of the `/`, and advanced by nothing, so `<meta/>`
   — the first tag of nearly every hand-written page — spun forever at 100% CPU.

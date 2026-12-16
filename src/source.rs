@@ -24,6 +24,21 @@
 //!
 //! The decoded text and the raw bytes are identical for valid UTF-8, so the map
 //! is empty and costs nothing in the common case.
+//!
+//! ## The common case holds the file once
+//!
+//! Because those two are the same bytes, the valid-UTF-8 case stores only the
+//! text: `raw` is empty and [`Source::file_bytes`] hands back the text's own
+//! buffer. Keeping both was a second full copy of every file, resident for the
+//! whole run, which for a tool that replaces `cat` is the wrong shape — a 50 MB
+//! file cost 196 MB before any summary was built. A file that is *not* valid
+//! UTF-8 still needs both, since a `String` cannot hold its bytes, and such files
+//! are rare enough that the extra copy is the right trade there.
+//!
+//! This bounds the copy count, not the read: the file is still read whole, and
+//! the offsets in every [`Span`] are into that buffer. Streaming a file that does
+//! not fit in memory is a larger change than this one, and it belongs to the
+//! summarizers that consume the text rather than to the container.
 
 use std::fs;
 use std::io::Read;
@@ -193,14 +208,34 @@ fn invalid_prefix_len(bytes: &[u8]) -> usize {
     len
 }
 
+/// Raw offset of the first byte of each line, while building a [`Source`].
+///
+/// Line starts index the *raw* bytes, because that is what spans address. Both
+/// constructors use this, so they cannot disagree about what a line is.
+fn line_starts(bytes: &[u8]) -> Vec<usize> {
+    let mut starts = Vec::with_capacity(128);
+    starts.push(0);
+    for (i, b) in bytes.iter().enumerate() {
+        if *b == b'\n' {
+            starts.push(i + 1);
+        }
+    }
+    starts
+}
+
 /// File contents with a line index.
 #[derive(Debug)]
 pub struct Source {
     path: Option<PathBuf>,
-    /// The raw bytes of the file. This is the coordinate space every [`Span`]
-    /// addresses.
+    /// The raw bytes of the file, when they are not also the text. This is the
+    /// coordinate space every [`Span`] addresses.
+    ///
+    /// Empty for a valid UTF-8 file, where `text` is the same bytes — see
+    /// [`Source::file_bytes`]. Keeping both was a second full copy of every file
+    /// `agr` read, resident for the whole run.
     raw: Vec<u8>,
-    /// The decoded text. Equals `raw` for valid UTF-8.
+    /// The decoded text. Equals `raw` for valid UTF-8, and is the file's only
+    /// stored copy when it is valid.
     text: String,
     /// Raw offset of the first byte of each line.
     line_starts: Vec<usize>,
@@ -211,7 +246,7 @@ pub struct Source {
 impl Source {
     pub fn from_path(path: &Path) -> Result<Source> {
         let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-        Ok(Source::from_bytes(Some(path.to_path_buf()), &bytes))
+        Ok(Source::from_owned(Some(path.to_path_buf()), bytes))
     }
 
     pub fn from_stdin() -> Result<Source> {
@@ -219,11 +254,48 @@ impl Source {
         std::io::stdin()
             .read_to_end(&mut bytes)
             .context("reading stdin")?;
-        Ok(Source::from_bytes(None, &bytes))
+        Ok(Source::from_owned(None, bytes))
     }
 
     pub fn from_text(text: &str) -> Source {
         Source::from_bytes(None, text.as_bytes())
+    }
+
+    /// Build a source from bytes the caller already owns, without copying them.
+    ///
+    /// This is the path every real file takes, and the reason it exists is that
+    /// a copy here is not a transient: it doubles the resident cost of reading a
+    /// file for the whole run. A valid UTF-8 buffer is moved into `text` and
+    /// `raw` is left empty, because the two are the same bytes; only a file that
+    /// is not valid UTF-8 needs both, since a `String` cannot hold its bytes.
+    fn from_owned(path: Option<PathBuf>, bytes: Vec<u8>) -> Source {
+        let line_starts = line_starts(&bytes);
+        match String::from_utf8(bytes) {
+            // The common case, and the whole point: the file's one buffer
+            // becomes the text, with no second allocation anywhere.
+            Ok(text) => Source {
+                path,
+                raw: Vec::new(),
+                text,
+                line_starts,
+                map: OffsetMap::default(),
+            },
+            // Not valid UTF-8: the text is a lossy decode, and the bytes are
+            // kept because they are what spans address. `err.into_bytes` gives
+            // the original buffer back rather than re-reading it.
+            Err(err) => {
+                let bytes = err.into_bytes();
+                let text = String::from_utf8_lossy(&bytes).into_owned();
+                let map = OffsetMap::build(&bytes);
+                Source {
+                    path,
+                    raw: bytes,
+                    text,
+                    line_starts,
+                    map,
+                }
+            }
+        }
     }
 
     /// Build a source from bytes already in hand.
@@ -231,32 +303,23 @@ impl Source {
     /// `path` is only a label for diagnostics and extension-based detection;
     /// nothing is read from it. Passing `None` names the source `<stdin>`.
     pub(crate) fn from_bytes(path: Option<PathBuf>, bytes: &[u8]) -> Source {
-        let text = match std::str::from_utf8(bytes) {
-            Ok(s) => s.to_owned(),
-            Err(_) => String::from_utf8_lossy(bytes).into_owned(),
-        };
-        let map = if text.len() == bytes.len() {
-            // Valid UTF-8: raw offsets and text offsets are the same number.
-            OffsetMap::default()
-        } else {
-            OffsetMap::build(bytes)
-        };
-
-        // Line starts index the *raw* bytes, because that is what spans address.
-        let mut line_starts = Vec::with_capacity(128);
-        line_starts.push(0);
-        for (i, b) in bytes.iter().enumerate() {
-            if *b == b'\n' {
-                line_starts.push(i + 1);
-            }
-        }
-
-        Source {
-            path,
-            raw: bytes.to_vec(),
-            text,
-            line_starts,
-            map,
+        // A borrowed buffer cannot become the `String` in place, so this path
+        // copies — it is the test and fixture path, not the file path.
+        match std::str::from_utf8(bytes) {
+            Ok(s) => Source {
+                path,
+                raw: Vec::new(),
+                text: s.to_owned(),
+                line_starts: line_starts(bytes),
+                map: OffsetMap::default(),
+            },
+            Err(_) => Source {
+                path,
+                raw: bytes.to_vec(),
+                text: String::from_utf8_lossy(bytes).into_owned(),
+                line_starts: line_starts(bytes),
+                map: OffsetMap::build(bytes),
+            },
         }
     }
 
@@ -272,7 +335,19 @@ impl Source {
 
     /// Length of the file in bytes.
     pub fn byte_len(&self) -> usize {
-        self.raw.len()
+        self.file_bytes().len()
+    }
+
+    /// The file's bytes, whichever field holds them.
+    ///
+    /// A valid UTF-8 file keeps only `text`, so everything that needs the bytes
+    /// asks here: `raw` is empty for such a file, by design.
+    fn file_bytes(&self) -> &[u8] {
+        if self.raw.is_empty() {
+            self.text.as_bytes()
+        } else {
+            &self.raw
+        }
     }
 
     /// True when the file is valid UTF-8, so [`Source::text`] is its bytes.
@@ -293,7 +368,7 @@ impl Source {
     /// going through the decoded copy, which is longer than the file whenever
     /// the file is not valid UTF-8.
     pub fn raw_bytes(&self) -> &[u8] {
-        &self.raw
+        self.file_bytes()
     }
 
     pub fn line_count(&self) -> usize {
@@ -302,7 +377,7 @@ impl Source {
 
     /// 1-based line number containing byte `offset`.
     pub fn line_of(&self, offset: usize) -> usize {
-        let offset = offset.min(self.raw.len());
+        let offset = offset.min(self.file_bytes().len());
         match self.line_starts.binary_search(&offset) {
             Ok(i) => i + 1,
             Err(i) => i,
@@ -316,7 +391,7 @@ impl Source {
         }
         match self.line_starts.get(line - 1) {
             Some(&s) => s,
-            None => self.raw.len(),
+            None => self.file_bytes().len(),
         }
     }
 
@@ -324,7 +399,7 @@ impl Source {
     /// `\r`.
     pub fn line_end(&self, line: usize) -> usize {
         if line == 0 || line > self.line_count() {
-            return self.raw.len();
+            return self.file_bytes().len();
         }
         let start = self.line_starts[line - 1];
         // The terminator of a non-final line is the `\n` that precedes the next
@@ -332,9 +407,9 @@ impl Source {
         let raw_end = if line < self.line_count() {
             self.line_starts[line] - 1
         } else {
-            self.raw.len()
+            self.file_bytes().len()
         };
-        if raw_end > start && self.raw[raw_end - 1] == b'\r' {
+        if raw_end > start && self.file_bytes()[raw_end - 1] == b'\r' {
             raw_end - 1
         } else {
             raw_end
@@ -391,7 +466,7 @@ impl Source {
     /// B.start`); touching spans do not overlap. The cost is the blank lines
     /// between items -- a handful of bytes, which a consumer ignores by trimming.
     pub fn extend_span_over_trailing_whitespace(&self, span: Span) -> Span {
-        let bytes = &self.raw;
+        let bytes = self.file_bytes();
         let mut end = span.end;
 
         // Trailing spaces/tabs on the item's own last line.
@@ -434,12 +509,12 @@ impl Source {
     /// This is what a span *means*: `bytes[span.start..span.end]` is exactly the
     /// bytes the item describes, whatever the file's encoding.
     pub fn slice_bytes(&self, span: Span) -> &[u8] {
-        let start = span.start.min(self.raw.len());
-        let end = span.end.min(self.raw.len());
+        let start = span.start.min(self.file_bytes().len());
+        let end = span.end.min(self.file_bytes().len());
         if start >= end {
             &[]
         } else {
-            &self.raw[start..end]
+            &self.file_bytes()[start..end]
         }
     }
 
@@ -465,8 +540,8 @@ impl Source {
                 &self.text[start..end]
             };
         }
-        let ts = self.map.to_text(span.start.min(self.raw.len()));
-        let te = self.map.to_text(span.end.min(self.raw.len()));
+        let ts = self.map.to_text(span.start.min(self.file_bytes().len()));
+        let te = self.map.to_text(span.end.min(self.file_bytes().len()));
         let ts = clamp_up(&self.text, ts.min(len));
         let te = clamp_down(&self.text, te.min(len));
         if ts >= te {
