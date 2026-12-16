@@ -61,7 +61,7 @@ impl Summarize for Ruby {
                     i = body_end;
                 }
                 b"class" => {
-                    let (name, after) = take_ident(mb, skip_spaces(mb, after_kw, n), n);
+                    let (name, _) = take_ident(mb, skip_spaces(mb, after_kw, n), n);
                     let body_end = find_ruby_end(mb, i, n, b"end");
                     decls.push(Decl {
                         kind: ItemKind::Class,

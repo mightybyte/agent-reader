@@ -17,12 +17,6 @@ use agent_reader::item::ItemKind;
 use agent_reader::summarize::SummaryOptions;
 use common::*;
 
-/// Labels of the items of a given kind, from a fixture summarized by detection.
-fn labels(kind: &str) -> Vec<String> {
-    let (summary, _) = summarize_default("html/page.html");
-    labels_of(&summary, kind)
-}
-
 /// The default cut on this page is level 0: the regions (`header`, `nav`,
 /// `main`, `footer`) and the `<title>`, each named by the heading it holds. It
 /// does *not* also list the headings inside those regions, because the region's

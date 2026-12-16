@@ -199,12 +199,6 @@ fn is_ident_start(b: u8) -> bool { b.is_ascii_alphabetic() || b == b'_' || b >= 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn labels(src: &str) -> Vec<(String, String)> {
-        let source = Source::from_text(src);
-        Lua.summarize(&source, &SummaryOptions::default())
-            .items.into_iter().map(|i| (i.kind.as_str().to_owned(), i.label)).collect()
-    }
-
     fn lua_labels(src: &str) -> Vec<(String, String)> {
         let source = Source::from_text(src);
         Lua.summarize(&source, &SummaryOptions::default())
@@ -229,5 +223,10 @@ mod tests {
     #[test]
     fn require_is_import() {
         let got = lua_labels("local json = require(\"json\")\nfunction main() end\n");
+        assert!(
+            got.iter().any(|(k, l)| k == "import" && l == "json"),
+            "`local x = require(...)` is an import, not a variable: {got:?}"
+        );
+        assert!(got.iter().any(|(k, l)| k == "function" && l == "main"), "{got:?}");
     }
 }

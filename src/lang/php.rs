@@ -642,6 +642,10 @@ mod tests {
     #[test]
     fn top_level_function() {
         let got = labels("<?php\nfunction add(int $a, int $b): int {\n  return $a + $b;\n}\n");
+        assert!(
+            got.iter().any(|(k, l)| k == "function" && l == "add"),
+            "a top-level `function` is a function, not a method: {got:?}"
+        );
     }
 
     #[test]
