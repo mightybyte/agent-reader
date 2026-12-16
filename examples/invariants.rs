@@ -71,23 +71,23 @@ fn check(
             out.push(format!("{}: span starts on a different line than first_line", item.label));
         }
         if !item.span.is_empty() && item.span.end < source.line_end(item.last_line) {
-            // JSON is the one format whose items are not line-shaped: a JSONL
-            // record's fields, and the keys of a minified object, share a line by
-            // construction. Only the last item on such a line can reach the
-            // line's end, so the requirement becomes the group's — the items on
-            // that line must between them cover it. `tests/properties.rs` P2
+            // JSON, CSS and HTML are the formats whose items are not
+            // line-shaped: a JSONL record's fields, the keys of a minified
+            // object and every rule of a minified stylesheet share a line by
+            // construction, and an HTML tree closes several elements on one line
+            // (`…</pre></td></tr>…`). Only the last item on such a line can reach
+            // the line's end, so the requirement becomes the group's — the items
+            // on that line must between them cover it. `tests/properties.rs` P2
             // records the same exception; this is the check on real files.
-            // Another item on the same line, compared by position rather than
-            // identity: `items` is borrowed immutably here, and two items on one
-            // line are distinct by construction (labels and spans both differ).
-            let shared_line = summary.format == "json"
-                && summary.items.iter().any(|other| {
-                    other.span != item.span
-                        && other.first_line <= item.last_line
-                        && item.last_line <= other.last_line
-                });
+            //
+            // The exception is asked unconditionally, not guarded by "is another
+            // item on this line": the guard was the reason a *capped* summary
+            // reported its truncation as N violations. Where the items do cover
+            // the line the exception is satisfied anyway, so asking it always is
+            // the same test with one fewer way to be wrong.
+            let shares_lines = matches!(summary.format.as_str(), "json" | "css" | "html");
             let capped = capped_items(summary).is_some();
-            if !shared_line || !line_is_covered(summary, source, item.last_line, capped) {
+            if !shares_lines || !line_is_covered(summary, source, item.last_line, capped) {
                 out.push(format!("{}: span ends before its last content line", item.label));
             }
         }
@@ -123,7 +123,7 @@ fn check(
     let mut seen = false;
     let mut prev_end = 0usize;
     for (start, end) in spans {
-        if seen && start > prev_end {
+        if seen && start > prev_end && start <= bytes.len() {
             let gap = &bytes[prev_end..start];
             if !gap.iter().any(|b| !b.is_ascii_whitespace()) {
                 out.push(format!(
@@ -149,8 +149,35 @@ fn check(
 /// requirement then stops at the last item that *was* emitted on that line, and
 /// the cap is reported once by the caller rather than as N span violations.
 fn capped_items(summary: &agent_reader::Summary) -> Option<(usize, usize)> {
-    let shown: usize = summary.metadata.get("keys_shown")?.parse().ok()?;
-    let total: usize = summary.metadata.get("top_level_keys")?.parse().ok()?;
+    // `items_shown` is the cross-format name for "this list was truncated by the
+    // item budget": HTML and CSS set it alongside the emitted list, and JSON sets
+    // it next to its own `keys_shown`/`top_level_keys` pair. `total_items` is the
+    // count before truncation, so the two numbers are comparable whatever the
+    // format. (`keys_shown` is still read so an older JSON summary works.)
+    // How many items the report actually emitted. A summarizer that hit its
+    // budget says so in `items_shown`; one whose *cut* was selective (CSS keeps
+    // only the chosen depth) emitted fewer without calling it a cap, and the
+    // emitted list is the honest answer either way.
+    let shown: usize = summary
+        .metadata
+        .get("items_shown")
+        .or_else(|| summary.metadata.get("keys_shown"))
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(summary.items.len());
+    // `items_total` is the pre-truncation count where a summarizer reports it;
+    // JSON reports it as `top_level_keys`. `total_items` is *after* filtering, so
+    // it is the floor rather than the answer.
+    let total = summary
+        .metadata
+        .get("items_total")
+        .or_else(|| summary.metadata.get("top_level_keys"))
+        // CSS reports every group it found under `groups`, whether or not the
+        // chosen cut emitted it. A cut that keeps five of 767 groups is a
+        // partial report even when nothing hit the item budget.
+        .or_else(|| summary.metadata.get("groups"))
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+        .max(summary.total_items);
     (shown < total).then_some((shown, total))
 }
 

@@ -1,0 +1,15 @@
+{% extends "_layout.html" %}
+{% block content %}
+<main>
+  <section class="card">
+    <h2>Dashboard</h2>
+    <p>Balance: {{ balance }}</p>
+  </section>
+  <section class="card">
+    <h2>History</h2>
+    {% if history.is_empty() %}
+    <p>Nothing yet.</p>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}

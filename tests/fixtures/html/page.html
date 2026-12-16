@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Reference Page</title>
+  <link rel="stylesheet" href="page.css"/>
+</head>
+<body>
+  <header class="masthead">
+    <h1>Reference Page</h1>
+    <nav>
+      <ul>
+        <li><a href="#setup">Setup</a></li>
+        <li><a href="#usage">Usage</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main>
+    <section class="card" id="setup">
+      <h2>Setup</h2>
+      <p>Install it, then configure it.</p>
+      <pre><code>cargo install agent-reader</code></pre>
+    </section>
+
+    <section class="card" id="usage">
+      <h2>Usage</h2>
+      <p>Point it at a file.</p>
+      <p>
+        Every item carries a line range and a byte range, so a caller can go
+        straight to the bytes without re-parsing anything.
+      </p>
+    </section>
+
+    <section>
+      <h2>Notes</h2>
+      <ul>
+        <li>Unclosed paragraphs are legal HTML.</li>
+        <li>So are unclosed list items.
+        <li>This one has no closing tag either.
+      </ul>
+    </section>
+  </main>
+
+  <footer>
+    <p>End of page.</p>
+  </footer>
+</body>
+</html>

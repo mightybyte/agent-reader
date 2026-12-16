@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::item::ItemKind;
 use crate::lang::{
-    c, cpp, csharp, ci, dart, diff, gha, go, haskell, java, javascript, json, kotlin, lua, markdown, nix, php, python, r, ruby, rust, shell, sql, swift, text,
+    c, cpp, csharp, ci, css, dart, diff, gha, go, haskell, html, java, javascript, json, kotlin, lua, markdown, nix, php, python, r, ruby, rust, shell, sql, swift, text,
 };
 use crate::source::Source;
 use crate::Summary;
@@ -137,6 +137,8 @@ pub fn all() -> Vec<Box<dyn Summarize>> {
         Box::new(python::Python),
         Box::new(rust::Rust),
         Box::new(markdown::Markdown),
+        Box::new(html::Html),
+        Box::new(css::Css),
         Box::new(json::Json),
         Box::new(shell::Shell),
         Box::new(java::Java),
@@ -197,6 +199,10 @@ pub fn detect_by_exact_path(path: &Path) -> Option<Box<dyn Summarize>> {
     match ext.as_str() {
         "hs" | "lhs" | "hs-boot" | "hsig" => Some(Box::new(haskell::Haskell)),
         "md" | "markdown" | "mdx" | "mdown" | "mkd" => Some(Box::new(markdown::Markdown)),
+        // `.html`/`.htm` are unambiguous, and `.xhtml` with them: it is the same
+        // document with an XML syntax rule, which this scanner already reads.
+        "html" | "htm" | "xhtml" => Some(Box::new(html::Html)),
+        "css" => Some(Box::new(css::Css)),
         "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts" => {
             Some(Box::new(javascript::JavaScript))
         }
@@ -244,6 +250,8 @@ pub fn detect_by_path(path: &Path) -> Option<Box<dyn Summarize>> {
     match ext.as_str() {
         "hs" | "lhs" | "hs-boot" | "hsig" => Some(Box::new(haskell::Haskell)),
         "md" | "markdown" | "mdx" | "mdown" | "mkd" => Some(Box::new(markdown::Markdown)),
+        "html" | "htm" | "xhtml" => Some(Box::new(html::Html)),
+        "css" => Some(Box::new(css::Css)),
         "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts" => {
             Some(Box::new(javascript::JavaScript))
         }
@@ -403,6 +411,16 @@ pub fn detect_by_content(source: &Source) -> Option<Box<dyn Summarize>> {
         return Some(Box::new(json::Json));
     }
 
+    // HTML announces itself with a document element, a doctype, or a matched
+    // head/body pair — checked before Markdown because a page of prose wrapped
+    // in tags is not a document of headings, and after the log and diff rules
+    // because a log is the commoner thing to find unnamed.
+    if html::looks_like_html(head) {
+        return Some(Box::new(html::Html));
+    }
+    if css::looks_like_css(source) {
+        return Some(Box::new(css::Css));
+    }
     if looks_like_markdown(head) {
         return Some(Box::new(markdown::Markdown));
     }

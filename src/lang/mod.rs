@@ -1,14 +1,17 @@
 //! Format-specific summarizers.
 
+pub mod adaptive;
 pub mod c;
 pub mod ci;
 pub mod cpp;
 pub mod csharp;
+pub mod css;
 pub mod dart;
 pub mod diff;
 pub mod gha;
 pub mod go;
 pub mod haskell;
+pub mod html;
 pub mod java;
 pub mod javascript;
 pub mod json;
