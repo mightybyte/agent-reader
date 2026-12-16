@@ -192,6 +192,8 @@ fn dialect_of(path: &Path) -> Option<String> {
             "jsx" => "jsx",
             "py" | "pyi" | "pyw" => "py",
             "nix" => "nix",
+            "html" | "htm" | "xhtml" => "html",
+            "css" => "css",
             other => other,
         }
         .to_owned(),
@@ -285,6 +287,10 @@ fn comparable_kind(kind: ItemKind) -> bool {
             // fallback. Without them the JSON row measures zero items.
             | ItemKind::Key
             | ItemKind::Element
+            // CSS: a rule is a named region and the fallback's section is the
+            // same unit, so the comparison is fair. `import` is excluded above
+            // for the same reason as every other format's.
+            | ItemKind::Rule
     )
 }
 

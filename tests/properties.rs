@@ -180,13 +180,21 @@ fn p2_line_numbers_agree_with_byte_spans() {
                 item.label
             );
             let last_content_line_end = source.line_end(item.last_line);
-            // JSON is the one format whose items are not line-shaped. A JSONL
-            // record's fields share a line by construction, and so do the keys
-            // of a minified object, so only the *last* item on such a line can
-            // reach the line's end — no set of disjoint spans could each cover
-            // it. The requirement becomes the group's: items sharing a line must
-            // together cover it. See the helper for the exact check.
-            if item.span.end < last_content_line_end && summary.format == "json" {
+            // JSON, CSS and HTML are the formats whose items are not
+            // line-shaped, so only the *last* item on a line can reach its end
+            // — no set of disjoint spans could each cover it. The requirement
+            // becomes the group's: items sharing a line must together cover it.
+            //
+            //   * JSON: a JSONL record's fields, and the keys of a minified
+            //     object, share a line by construction.
+            //   * CSS: a minified stylesheet puts every rule on one line.
+            //   * HTML: an element's span *ends* mid-line as soon as its parent
+            //     continues (`<li>a</li><li>b</li>`), so the nesting means the
+            //     line is never any single item's to finish.
+            //
+            // See the helper for the exact check.
+            let shares_lines = matches!(summary.format.as_str(), "json" | "css" | "html");
+            if item.span.end < last_content_line_end && shares_lines {
                 assert!(
                     items_cover_line(&summary, &source, item.last_line),
                     "{name}: {} span {:?} stops before the end of its last \

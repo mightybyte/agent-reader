@@ -96,6 +96,8 @@ ci.log (ci-log) 545210 lines, 5 items
 | `python` | `.py`, `.pyi`, `.pyw` | the module and class docstrings, functions (`def` and `async def`), classes and their methods, module-level `CONSTANT =`, the import block, the `if __name__ == "__main__":` guard |
 | `rust` | `.rs` | `use` (grouped), `mod`, `struct`, `enum`, `trait`, `impl` with the trait/type in the label, `fn`, `type`, `const`, `static`, `macro_rules!`, with attributes and doc comments folded into the item they annotate and `fn`s nested under their `impl` |
 | `markdown` | `.md`, `.markdown`, `.mdx`, content | the heading outline, cut at a depth chosen per document, or paragraphs when the document has no usable outline |
+| `html` | `.html`, `.htm`, `.xhtml`, content | the document's regions and headings — `section`, `main`, `nav`, an element with an `id` — cut at a depth chosen per document, or paragraphs when the document has no markup |
+| `css` | `.css`, content | the sheet's rules and at-rules, nested as the rules nest, and adjacent rules sharing a subject grouped into one item |
 | `diff` | `.diff`, `.patch`, content | files, hunks, renames, mode changes, binary files |
 | `json` | `.json`, `.jsonl`, `.ndjson`, content (a real parse) | top-level keys (JSON object), sampled array elements, or the key union across a JSONL file's first 100 records |
 | `shell` | `.sh`, `.bash`, `.zsh`, `.ksh`, `.ash`, `.bats`, or a shell shebang | functions, `case` arms, the include block, top-level command runs, comment banners |
@@ -655,6 +657,48 @@ A document with nothing to cut — no headings, or one — falls back to the
 paragraph segmentation the `text` format uses, and says so in
 `metadata.selection`. Before this, a lone H1 produced a one-item summary and a
 heading-less document produced **zero** items with exit 0.
+
+### HTML and CSS are cut by the same cost model as Markdown
+
+All three formats are containment trees, so all three face the same question:
+at what depth is the outline useful? The answer is chosen per document by
+[`src/lang/adaptive.rs`], which is the model Markdown's summarizer introduced,
+and HTML is the case that makes it non-optional.
+
+**HTML's floor is harder than Markdown's.** Every HTML document is `<html>`
+wrapping `<head>` and `<body>`, so a cut at the document element is a *one-item
+summary on 100% of files* — it names the file. A cut one level deeper is
+`head` + `body`, where `body` spans every line of content. So `html`, `head` and
+`body` are not candidates at all: the cut starts inside `body`, and "how far
+down" is a real question. The candidates are the regions a reader navigates by —
+`main`, `section`, `article`, `nav`, `table`, `pre` and the rest — plus every
+heading and every element with an `id`, because an `id` is a name someone chose.
+
+**Regions nest, so the model measured the wrong thing at first.** A parent's
+span covers its children at every depth, so measuring an item by its own span
+left the largest region unchanged no matter how far the cut descended, and the
+model never descended at all. A region is now *accounted* from its start to the
+**next kept item's** start — its own opening tag, once the children are listed —
+which is the same by-position attribution `--search` uses for match counts.
+
+**CSS groups before it cuts.** A sheet is not a tree in the way an outline is: it
+is a flat sequence in which the same subject recurs (`.card`, `.card-title`, then
+`.card` again for a state). One item per rule is one item per 2.6 lines on the
+median sheet, four times the budget, and a minified sheet is far worse — 5,347
+rules in 11 lines. So adjacent rules whose **subject** is the same (the rightmost
+compound, pseudo-classes stripped, so `.card:hover` belongs with `.card`) become
+one item spanning them all. Grouping runs *before* the depth is chosen, because a
+group is one item and the cost model must see the list the reader would get.
+
+Both formats cap at 200 items and say so in `metadata.items_shown` /
+`metadata.items_total`, so a truncated report is distinguishable from a short one.
+
+**One trade-off stated plainly.** CSS's harness `label quality` is 0.07, because
+that metric asks whether a label is a bare identifier and a selector is not one
+(`.card` starts with a dot). The metric was defined in `docs/roadmap.md` §4
+against declaration languages and does not transfer; the CSS summarizer makes no
+label-quality claim, and `tests/css.rs` says so where the numbers would otherwise
+look like a pass.
 
 ### Masking before matching
 

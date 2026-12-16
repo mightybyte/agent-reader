@@ -73,6 +73,10 @@ const SUPPORTED_EXTENSIONS: &[&str] = &[
     "swift",
     // Dart
     "dart",
+    // HTML
+    "html", "htm", "xhtml",
+    // CSS
+    "css",
 ];
 
 /// Every extension in the canonical list is recognised by the detection

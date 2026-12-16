@@ -67,6 +67,16 @@ pub enum ItemKind {
     /// include as [`ItemKind::Import`], so no other kind has to be invented for
     /// a construct the crate already has a vocabulary for.
     Attr,
+    // CSS
+    /// One CSS rule: a qualified rule (`.card { … }`) or an at-rule
+    /// (`@media (max-width: 800px) { … }`).
+    ///
+    /// One kind for both, because in CSS they are one construct — a prelude and
+    /// a block — and the difference is a property of the prelude, which the
+    /// label carries (`@media …`). A rule that contains rules (an at-rule with
+    /// a block, or CSS nesting) keeps its own item and its contents nest one
+    /// level under it, so `extras.at` names the at-keyword where there is one.
+    Rule,
     // Rust
     /// `struct Foo { … }`
     Struct,
@@ -110,7 +120,16 @@ pub enum ItemKind {
     // JSON / JSONL
     /// A JSON object key (top level), or a field of a JSONL record.
     Key,
-    /// A sampled element of a top-level JSON array.
+    /// A sampled element of a top-level JSON array — or an element of an HTML
+    /// document.
+    ///
+    /// One kind for both, because both are "one element of a document, named by
+    /// what it is rather than by an identifier". An HTML element's name is its
+    /// tag (`div#app`, `section: Installation`), which lands in the label the
+    /// same place a JSON array index does, and `extras.tag` disambiguates the
+    /// two: a JSON element has no tag, an HTML element always does. `-k element`
+    /// therefore asks the same question of either file — "the document's
+    /// elements" — which is why it is one kind and not two.
     Element,
     // CI / build logs
     Section,
@@ -169,6 +188,7 @@ impl ItemKind {
         ItemKind::Export,
         ItemKind::Declare,
         ItemKind::Attr,
+        ItemKind::Rule,
         ItemKind::Struct,
         ItemKind::Impl,
         ItemKind::Trait,
@@ -227,6 +247,7 @@ impl ItemKind {
             ItemKind::Export => "export",
             ItemKind::Declare => "declare",
             ItemKind::Attr => "attr",
+            ItemKind::Rule => "rule",
             ItemKind::Struct => "struct",
             ItemKind::Impl => "impl",
             ItemKind::Trait => "trait",
@@ -315,6 +336,11 @@ impl ItemKind {
             // Nix: an attribute is the file's structure, so it ranks with the
             // declaration kinds.
             ItemKind::Attr => 13,
+            // CSS: a rule is the file's structure, and an at-rule holding rules
+            // is a container rather than a leaf, so it ranks with the
+            // declaration kinds. The nesting carries the rest of the
+            // distinction, as it does for a Rust `impl`.
+            ItemKind::Rule => 14,
             // A diff is its own structure: which files changed, then how much
             // changed in each. Ranked above the declaration kinds because the
             // file list is the diff's table of contents.

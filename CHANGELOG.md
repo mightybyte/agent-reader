@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **An `html` summarizer.** Reports a document's regions — `main`, `section`,
+  `nav`, `table`, `pre`, any element with an `id`, and every `h1`–`h6` — labelled
+  by the heading they contain (`section.card: Your party`) or, failing that, by
+  their own text. The tree depth is chosen per document, because the shallow ones
+  are useless here in a way they are not anywhere else: *every* HTML document is
+  `<html>` around `<head>` and `<body>`, so a cut at the document element is a
+  one-item summary on 100% of files and a cut one level deeper is `body`, which
+  spans every line of content. `html`, `head` and `body` are therefore not
+  candidates at all. The scanner tolerates what real HTML does: unclosed `<p>`,
+  `<li>`, `<td>` and `<option>` (the implied-close rules), `>` inside an attribute
+  value, `<script>`/`<style>`/`<textarea>`/`<title>` bodies that are not markup,
+  and comments or a doctype in the middle of anything.
+
+- **A `css` summarizer.** Reports the sheet's rules and at-rules, nested as they
+  nest (`@media`, `@layer`, `@supports`, CSS nesting), with `@import` as an
+  `import` labelled by its path. Adjacent rules whose *subject* is the same are
+  one item — `.card`, `.card:hover` and `.card::before` are one `.card` group —
+  because one item per rule is one item per 2.6 lines on the median sheet and a
+  minified sheet puts 5,347 rules in 11 lines. A brace inside a string
+  (`content: "}"`) or a `url()` does not close a block, an at-import has no block
+  at all, and a comment after a rule's closing brace belongs to that rule.
+
+- **`src/lang/adaptive.rs`**, the depth-selection model Markdown introduced,
+  extracted so HTML and CSS can share it. It takes nodes as `(level, start, end)`
+  and returns the cut minimising `largest_region + items`, with the floor that a
+  one-item outline is only chosen when no depth offers a choice.
+
+- **`metadata.items_shown` / `metadata.items_total`** on any summary whose item
+  list was truncated by a budget, so a truncated report is distinguishable from a
+  short one. JSON gains `items_shown` as the cross-format name for its existing
+  `keys_shown`.
+
+- **`-b`/`--cat-below`** and the passthrough default, `agr-summary: v1`, and the
+  `raw_file` JSON document are documented above in this entry from the previous
+  change; they are unchanged here.
+
 ### Changed
 
 - **Markdown summaries are cut at a per-document depth instead of at the top
@@ -81,6 +119,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and cannot represent a file.
 
 ### Fixed
+
+- **A self-closing tag with no attributes hung the HTML scanner.** `attributes`
+  read a name, found none ahead of the `/`, and advanced by nothing, so `<meta/>`
+  — the first tag of nearly every hand-written page — spun forever at 100% CPU.
+  Found by pointing the summarizer at `forma/docs/showcase.html`, which is four
+  lines of `head` and a `<meta charset="utf-8"/>`. 414 of the 689 HTML files in
+  the corpus on this machine contain `/>`. Covered by
+  `a_self_closing_tag_with_no_attributes_terminates`.
+
+- **`Source::slice` panicked on a span that starts inside a character.** A
+  summarizer deriving offsets from the *raw* bytes of a file that is not valid
+  UTF-8 can land mid-character in the lossy-decoded text, and `&self.text[a..b]`
+  panics there. Both ends are now rounded out to char boundaries, so the item
+  returns the whole character its region includes. Found on a gzip file named
+  `.html` (`llama-dspine/.../ui-gzip/index.html`), which `agr` crashed on.
+
+- **A CSS span could run past the end of the file.** The scanner works in
+  decoded-text offsets, which are longer than the file whenever the file is not
+  valid UTF-8; every span is now clamped to the raw byte length. The scan itself
+  runs over the whole decoded text rather than being truncated to the file's byte
+  length, which had been stopping mid-document and dropping the tail's rules.
+
+- **An HTML element's span started at its `<`, leaving its indentation owned by
+  nothing**, and two elements closing on one line left `</pre></td></tr>` outside
+  every item. Spans now start at their line's beginning, and a child opened on
+  its parent's line is accounted from the next one.
+
+- **A comment after a CSS rule's closing brace belonged to no item**
+  (`.a { … }  /* only on hover */`), and the prelude after such a comment began
+  on the newline the previous span had absorbed, overlapping it by a byte.
 
 - **A bare `###` produced an item with an empty label.** An ATX heading marker
   followed by nothing — a section break someone left behind, or a lone `#` in a

@@ -88,8 +88,9 @@ const MAX_DEPTH: usize = 128;
 ///
 /// The roadmap's budget is one item per eight lines; an object with 5,000
 /// top-level keys would break it by three orders of magnitude. The whole
-/// document is still walked, so the counts stay exact and `metadata.keys_shown`
-/// reports that the list is capped.
+/// document is still walked, so the counts stay exact and `metadata.items_shown`
+/// reports that the list is capped. (`keys_shown` is the same number under its
+/// JSON-specific name, kept because it is the one this format has always used.)
 const ITEM_BUDGET: usize = 200;
 
 /// Array elements shown from the front, before the tail.
@@ -383,6 +384,7 @@ fn finish(
     summary = match shape {
         Shape::Object => summary
             .with_metadata("top_level_keys", count.to_string())
+            .with_metadata("items_shown", key_count.to_string())
             .with_metadata("keys_shown", key_count.to_string()),
         Shape::Array => summary
             .with_metadata("array_len", count.to_string())

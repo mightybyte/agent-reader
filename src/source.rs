@@ -149,6 +149,24 @@ impl OffsetMap {
     }
 }
 
+/// Round `at` up to the next char boundary of `text`, never past its end.
+fn clamp_up(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while at < text.len() && !text.is_char_boundary(at) {
+        at += 1;
+    }
+    at
+}
+
+/// Round `at` down to the previous char boundary of `text`.
+fn clamp_down(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while at > 0 && !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
 /// Number of bytes `String::from_utf8_lossy` consumes for the invalid sequence
 /// starting at `bytes[0]`.
 ///
@@ -429,9 +447,18 @@ impl Source {
     ///
     /// Byte-identical to [`Source::slice_bytes`] when the file is valid UTF-8.
     pub fn slice(&self, span: Span) -> &str {
+        let len = self.text.len();
+        // Every end is rounded out to a char boundary. A span that begins inside
+        // a character — which happens whenever a caller derives offsets from the
+        // *raw* bytes of a file that is not valid UTF-8, and always happens for a
+        // span inside a multi-byte character in such a file — would otherwise
+        // panic on `&self.text[a..b]`. Returning the whole character is the
+        // honest answer: the item's region includes those bytes.
+        let start = clamp_up(&self.text, span.start.min(len));
+        let end = clamp_up(&self.text, span.end.min(len));
         if self.map.is_identity() {
-            let start = span.start.min(self.text.len());
-            let end = span.end.min(self.text.len());
+            let start = start.min(len);
+            let end = end.min(len);
             return if start >= end {
                 ""
             } else {
@@ -440,12 +467,11 @@ impl Source {
         }
         let ts = self.map.to_text(span.start.min(self.raw.len()));
         let te = self.map.to_text(span.end.min(self.raw.len()));
-        let (ts, te) = (ts.min(self.text.len()), te.min(self.text.len()));
+        let ts = clamp_up(&self.text, ts.min(len));
+        let te = clamp_down(&self.text, te.min(len));
         if ts >= te {
             ""
         } else {
-            // Both ends come from char boundaries: a run maps many raw bytes to
-            // one replacement char, and `to_text` clamps to that char's start.
             &self.text[ts..te]
         }
     }
