@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Thirteen more language formats**: `java`, `c`, `cpp`, `csharp`, `sql`,
+  `php`, `go`, `kotlin`, `lua`, `r`, `ruby`, `swift` and `dart`, each reporting
+  its own notion of an item — types and their members for the brace languages,
+  top-level statements for SQL, functions and assignments for Lua and R,
+  `def`/`class`/`module` for Ruby. Nine of them are one scanner with different
+  keywords, sharing the `c_family` masker; only Go (implicit statement
+  terminators), SQL (statements rather than declarations), Lua and R (a
+  declaration is an assignment of a function) and Ruby (`end`-delimited blocks)
+  needed a rule of their own. Members of a class, struct or interface nest one
+  level under the type that owns them, so a class reports its methods and fields
+  without any method's body being read — though not yet for Kotlin and Swift.
 - **An `html` summarizer.** Reports a document's regions — `main`, `section`,
   `nav`, `table`, `pre`, any element with an `id`, and every `h1`–`h6` — labelled
   by the heading they contain (`section.card: Your party`) or, failing that, by
@@ -120,6 +131,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`-k type` and `-k class` silently selected the wrong kind.** Several kinds
+  share a name — `type` is a Haskell type synonym, a Rust/Go/Swift/Kotlin/Dart
+  type declaration and a C `typedef`, and `class` is a Haskell type class and a
+  class in any of the object-oriented languages — and the name-to-kind lookup
+  took the first match. So `-k class Foo.java` printed nothing and
+  `-k type Foo.ts` missed every type alias: a filter that answered wrongly
+  instead of erroring. A name now expands to every kind that spells it, in `-k`
+  and in the `kind:` selector alike.
 - **A self-closing tag with no attributes hung the HTML scanner.** `attributes`
   read a name, found none ahead of the `/`, and advanced by nothing, so `<meta/>`
   — the first tag of nearly every hand-written page — spun forever at 100% CPU.

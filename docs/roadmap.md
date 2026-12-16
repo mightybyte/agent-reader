@@ -693,15 +693,36 @@ rather than a deeper path, so its attributes keep their own names —
 
 ### Phase 9+ — the rest, in this order
 
-| lang | reads | files | why here |
+**Landed.** Thirteen formats in one pass: `java`, `c`, `cpp`, `csharp`, `sql`,
+`php`, `go`, `kotlin`, `lua`, `r`, `ruby`, `swift`, `dart`. The rank in §5 was a
+*read-frequency* rank, and read frequency would not have put thirteen languages
+in one change. What actually made it cheap is that nine of them are the same
+scanner with different keywords (they share the `c_family` masker in
+`src/scan.rs`), so the marginal cost after the first is a table of keywords and
+the item kind each construct maps onto — not a new technique. Only four needed
+something of their own: Go's implicit statement terminators, SQL's
+statement-ended-by-`;` model, Lua's and R's "a declaration is an assignment of a
+function", and Ruby's `end`-delimited blocks.
+
+This row was the one that said "later" and stayed later the longest: **CSS and
+HTML** were deferred here on read frequency, and they landed separately, as a
+*containment-tree* problem rather than a declaration one — the same shape as
+Markdown, which is why all three share `src/lang/adaptive.rs`. Read frequency
+ranked them last and they were still worth doing; that is the argument for
+keeping the fallback as the floor rather than as the plan.
+
+The one prediction that held: **Go was the lowest-value summarizer on the list**,
+and it still is. Its fallback already starts sections at 75.9% of column-0 block
+openers, and measured now on 712 files the custom summarizer scores IoU 0.92 with
+R = 1.23 — the best-behaved row of the thirteen, and the one where the summary
+most nearly repeats what the fallback already said.
+
+Still deferred, on the same reasoning:
+
+| lang | reads | files | why still later |
 | --- | ---: | ---: | --- |
-| Go | 0.1% | 776 | fallback already starts sections at 75.9% of column-0 block openers and Go has no nesting to collapse — low urgency |
 | YAML | 0.5% | 649 | cheap: top-level-key scan, likely belongs in the fallback |
-| C / C++ | 0.2% | 1,394 | big on disk, tiny in reads (2 GB of vendored C++ in `~/code`) |
-| SQL | 0.3% | 308 | `CREATE`/`ALTER`/`SELECT` verb heads |
 | TOML | 0.3% | 141 | section headers `[a.b]` — trivial, likely belongs in the fallback |
-| Java | 0.05% | 443 | one real corpus (signal-cli) |
-| Swift / CSS / HTML | <0.6% | ~1,200 | later |
 
 ## 4. The comparison harness — the thing that compounds
 
@@ -785,12 +806,14 @@ frequency alone is Nix at 7th: it is last on volume, but it is the only language
 where the fallback's *model* is wrong rather than its tuning, which is exactly
 the case custom support exists for.
 
-Deferred, with reason: **Go** (776 files) has no nesting to collapse and already
-starts sections at 75.9% of column-0 block openers — the lowest-value summarizer
-on the list. **YAML** and **TOML** are cheap enough to belong in the fallback
-rather than as formats. **C/C++**, **Java**, **Swift**, **CSS**, **HTML** have
+Resolved since: **Go** (776 files) has no nesting to collapse and already starts
+sections at 75.9% of column-0 block openers — the lowest-value summarizer on the
+list, which is why it was ranked last; **C/C++**, **Java** and **Swift** have
 large on-disk presence and small read presence, with fallbacks in the 68–80%
-band. **SQL** is 0.3% with a trivial verb-head rule.
+band; **SQL** is 0.3% with a trivial verb-head rule; **CSS** and **HTML** were
+deferred here on frequency and landed as a tree-cut problem instead. All of these
+are now formats. What remains deferred is **YAML** and **TOML**, both cheap
+enough to belong in the fallback rather than as formats.
 
 ## 6. Sequencing rationale
 
