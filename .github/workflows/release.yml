@@ -33,6 +33,11 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # gh infers the repository from the git remote, and the `verify` and
+  # `publish-release` jobs never check the repo out. Without this, the first
+  # `gh release view` in `verify` fails with "failed to run git: fatal: not a
+  # git repository" and the asset check never runs.
+  GH_REPO: ${{ github.repository }}
 
 jobs:
   create-release:
