@@ -157,7 +157,22 @@ pub fn cuts(nodes: &[Node]) -> Vec<Cut> {
 /// strictly less information. `None` is reserved for "there is no structure at
 /// all here", which is the only case where the fallback is the better answer.
 pub fn select_cut(nodes: &[Node]) -> Option<Cut> {
-    let all = cuts(nodes);
+    select_from_cuts(&cuts(nodes))
+}
+
+/// Choose among cuts a caller has already computed.
+///
+/// The rule of [`select_cut`], split out so a summarizer that accumulates a
+/// level's numbers in a forward pass — rather than materialising a node list and
+/// calling [`cuts`] on it — is still selected among by exactly one implementation
+/// of it. HTML is that caller: it keeps a histogram and a running maximum per
+/// level and never holds a node list at all. Two copies of this rule would be two
+/// things to keep in step, and the way they would drift is a silently different
+/// cut on the same document.
+///
+/// `all` must be shallowest-first and cover every level, which is what [`cuts`]
+/// returns and what an accumulator has to reproduce.
+pub fn select_from_cuts(all: &[Cut]) -> Option<Cut> {
     if all.is_empty() {
         return None;
     }
