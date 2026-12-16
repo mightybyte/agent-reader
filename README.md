@@ -101,9 +101,31 @@ ci.log (ci-log) 545210 lines, 5 items
 | `diff` | `.diff`, `.patch`, content | files, hunks, renames, mode changes, binary files |
 | `json` | `.json`, `.jsonl`, `.ndjson`, content (a real parse) | top-level keys (JSON object), sampled array elements, or the key union across a JSONL file's first 100 records |
 | `shell` | `.sh`, `.bash`, `.zsh`, `.ksh`, `.ash`, `.bats`, or a shell shebang | functions, `case` arms, the include block, top-level command runs, comment banners |
+| `java` | `.java` | the `package` line as `module`, the `import` block, classes and records, interfaces and `@interface`, enums, methods and fields nested one level under their type |
+| `c` | `.c`, `.h` | `#include` runs, `#define` macros, `struct`/`union`, enums, `typedef`s, functions |
+| `cpp` | `.cpp`, `.cxx`, `.cc`, `.hpp`, `.hxx`, `.hh` | as C, plus classes and namespaces, with members nested one level under their type |
+| `csharp` | `.cs` | the `using` block, namespaces (block and file-scoped), classes, interfaces, enums, structs, `delegate`s, methods, and properties (reported as `const`) nested one level under their type |
+| `sql` | `.sql` | one item per top-level statement: `CREATE TABLE` as `struct`, views/functions/procedures as `function`, indexes/triggers as `const`, `CREATE TYPE`/`ENUM`, and `ALTER`/`DROP`/`GRANT`/`SELECT` and friends as `decl` |
+| `php` | `.php` | namespaces, the `use` block, classes, interfaces, traits, enums, functions, and methods nested one level under their type |
+| `go` | `.go` | the `package` line as `module`, the `import` block, `func` (receivers included), `type … struct`, `type … interface`, other `type`s, `var`/`const` |
+| `kotlin` | `.kt`, `.kts` | the `package` line as `module`, imports, `fun`, `class`/`object`, interfaces, enums, `typealias`. A type's members are not reported yet — see below |
+| `lua` | `.lua` | `function` and `local function` (dotted names kept whole), `local x = …` as `const` — or `import` when the value is a `require` call — and `module`/`require` lines |
+| `r` | `.r`, `.R` | `library()`/`require()` calls, `name <- function(…)` as `function`, other assignments as `const` |
+| `ruby` | `.rb` | top-level `def`s, classes, modules, and `require`/`require_relative`/`load`. A class or module body is one item, so its methods are not reported separately |
+| `swift` | `.swift` | imports, `func`, classes, structs, enums, `protocol` as `interface`, `typealias`. A type's members are not reported, and modifiers (`public`, `@MainActor`) are not skipped — see below |
+| `dart` | `.dart` | `import`/`export`/`library`/`part` runs, classes, enums, `typedef`s, functions, and methods and fields nested one level under their class |
 
 Detection is extension first, then content sniffing, so extension-less logs and
 misnamed files still work.
+
+Where a construct has no kind of its own, it is reported through the nearest
+existing one rather than by inventing a kind: a Kotlin `object` is a `class`, a
+Swift `protocol` is an `interface`, a Dart field is a `const`. The reverse also
+holds — a few kinds share a name, because several languages reuse the same word
+for different constructs. `-k` and `kind:` expand a shared name to every kind
+that spells it, so `-k type` selects a Haskell type synonym, a Rust `type`, a Go
+`type` and a TypeScript type alias alike. `--list-formats` prints each name
+once, because a name is what a caller can pass.
 
 ## GitHub Actions: three document shapes
 
@@ -933,6 +955,49 @@ Colored output is the norm. An escape sequence between `FAIL` and a test name
 defeats every pattern in the file. The matching copy of each line is stripped;
 spans still come from the original bytes.
 
+### Thirteen declaration languages, one scanner shape
+
+The brace languages added together — Java, C, C++, C#, PHP, Go, Kotlin, Dart,
+Swift — are the same program wearing different keywords, and they are written as
+one. Each walks the masked text skipping trivia, decides from the leading
+keyword whether it is looking at a type or a statement, and finds the item's
+extent by bracket-matching to the declaration's terminator.
+
+That recursion is deliberately one level and not "wherever a brace opens": a
+function's own body stays opaque. A 400-line method is one item, which is the
+whole point of summarizing it. Only a *type* body is a container worth
+descending into, because that is where a reader looks for structure.
+
+Where that is implemented — Java, C++, C#, PHP and Dart — a class reports its
+methods and fields as nested items rather than as one opaque span. Kotlin and
+Swift do not yet: both walk an empty range when descending into a type, so they
+report the type and nothing inside it. That is a defect rather than a design
+choice, and it is recorded in [`docs/verification.md`](docs/verification.md)
+alongside the measurements it distorts. Swift additionally does not skip
+declaration modifiers, so `public func f()` is not recognised at all.
+
+The other four are not brace languages and each needed its own rule rather than
+a shared scanner:
+
+- **Go has no statement terminator.** The scanner inserts them at newlines,
+  which is what Go itself does, so a declaration ends at a newline or `;` at
+  depth zero. A body and a composite literal (`var x = []int{1, 2, 3}`) both stay
+  whole.
+- **SQL is statements, not declarations.** One item per top-level statement,
+  ended by the first `;` outside brackets, with the verb deciding the kind:
+  `CREATE TABLE` is a `struct` and a view is a `function`. Keywords are
+  case-insensitive, as the language is.
+- **Lua and R have no declaration keyword at all.** Both are a sequence of
+  statements where a declaration is *an assignment of a function value*, so both
+  scan for `name = function` / `name <- function` and report it as a `function`
+  — with any other assignment a `const`. In Lua, `local x = require "y"` is an
+  `import` rather than a `const`, because that is what it means.
+- **Ruby ends a block with `end`, not a brace.** Its scanner counts the
+  keywords that open a block (`def`, `class`, `module`, `do`, and the
+  conditionals) against `end`, which is the only way to find where a class
+  stops. A class body is therefore one item: Ruby's methods are not reported
+  separately.
+
 ## Verification
 
 The full measurement story lives in [`docs/verification.md`](docs/verification.md):
@@ -952,7 +1017,9 @@ src/
   output.rs       text / json / labels / offsets rendering
   select.rs       selector parsing and byte extraction
   walk.rs         directory walking
+  passthrough.rs  `-b` / `--cat-below`: print small files verbatim
   lang/
+    adaptive.rs   the depth-cost model Markdown, HTML and CSS share
     diff.rs       unified diff / patch: files and hunks
     haskell.rs    top-level declarations
     javascript.rs TypeScript / JavaScript declarations
@@ -962,7 +1029,24 @@ src/
     gha.rs        GitHub Actions run / job logs
     ci.rs         build + CI logs
     markdown.rs   heading outline
+    html.rs       HTML regions and headings
+    css.rs        CSS rules and at-rules, grouped by subject
+    json.rs       JSON/JSONL keys, with a real parser
     shell.rs      functions, case arms, includes, command runs, banners
+    java.rs       Java types and their members
+    c.rs          C functions, structs, enums, typedefs, macros
+    cpp.rs        C++ as C, plus classes and namespaces
+    csharp.rs     C# namespaces, types, methods, properties
+    sql.rs        top-level SQL statements
+    php.rs        PHP namespaces, types, functions, methods
+    go.rs         Go functions, types, vars and consts
+    kotlin.rs     Kotlin funs, classes, objects, typealiases
+    lua.rs        Lua functions, locals, requires
+    r.rs          R functions and assignments
+    ruby.rs       Ruby defs, classes, modules, requires
+    swift.rs      Swift funcs, types, protocols
+    dart.rs       Dart classes, enums, typedefs
+    text.rs       the fallback: blank-line sections
 examples/
   compare.rs      custom summarizer vs the `text` fallback, per roadmap §4
   invariants.rs   the span invariants, checked on whatever it is pointed at

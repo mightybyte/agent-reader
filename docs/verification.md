@@ -337,6 +337,92 @@ long for a reason.
 After the change, the real binary over the same 7,039 files reports **0.1%**
 single-item summaries, **0** empty summaries and a mean of 18.9 items per file.
 
+## The thirteen declaration languages: how far to trust them
+
+These formats were argued for on implementation cost rather than on read
+frequency (roadmap §3, Phase 9), so the measurement has a different job than it
+did for TypeScript or Rust. It is not asking "is this a big win". It is asking
+"does each one beat the fallback on the axis it claims to fix", and the honest
+answer differs sharply across the thirteen.
+
+`cargo run --release --example compare -- -t <format> <corpus>`, on the largest
+corpus in `~/code` for each language, at `315ae56`. Read the file counts before
+the metrics:
+
+| format | corpus | files | items | sections | R | boundary recall | boundary precision | IoU | label quality | junk rate |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `go` | CLIProxyAPI | 712 | 8,899 | 10,933 | 1.23 | 0.76 | 0.62 | **0.92** | 1.00 | 0.00 |
+| `cpp` | llama-dspine | 799 (+91 `.hpp`) | 12,145 | 20,363 | 1.68 | 0.74 | 0.44 | 0.86 | 0.99 | 0.04 |
+| `c` | llama-dspine | 105 | 1,956 | 4,325 | 2.21 | 0.67 | 0.30 | 0.78 | 1.00 | 0.03 |
+| `java` | signal-cli | 442 | 1,325 | 6,200 | 4.68 | 0.59 | 0.13 | 0.62 | 0.97 | 0.03 |
+| `swift` | openclaw | 571 | 1,426 | 7,744 | 5.43 | 0.90 | 0.17 | 0.51 | 1.00 | 0.02 |
+| `kotlin` | openclaw (Android) | 113 | 403 | 1,146 | 2.84 | 0.30 | 0.11 | 0.18 | 0.96 | 0.02 |
+| `sql` | vtag, dorne, smart-wallet | 58 | 124 | 223 | 1.80 | 0.46 | 0.26 | 0.65 | **0.00** | 0.00 |
+| `csharp` | codegraph fixtures | 3 | 21 | 36 | 1.71 | 0.48 | 0.28 | 0.63 | 0.95 | 0.00 |
+| `php` | codegraph fixtures | 2 | 8 | 31 | 3.88 | 0.75 | 0.19 | 0.97 | 0.88 | 0.00 |
+| `dart` | codegraph fixtures | 7 | 116 | 88 | 0.76 | 0.31 | 0.41 | 0.41 | 0.99 | 0.00 |
+| `ruby` | hermes-agent | 1 | 1 | 2 | 2.00 | 1.00 | 0.50 | 1.00 | 1.00 | 0.00 |
+| `lua` | codegraph fixtures | 1 | 19 | 17 | 0.89 | 0.42 | 0.47 | 0.51 | 1.00 | 0.00 |
+| `r` | codegraph fixtures | 1 | 37 | 24 | 0.65 | 0.16 | 0.25 | 0.26 | 1.00 | 0.00 |
+
+Three of these rows carry real evidence. The rest do not, and pretending
+otherwise would be the mistake §4 warns about — measuring a small sample and
+quoting it as a baseline.
+
+- **Go (712 files, IoU 0.92, R 1.23) is the strongest row and the least
+  interesting result.** It is what a *good* fallback looks like: Go's top level
+  is a flat sequence of column-0 declarations, so blank-line segmentation was
+  already nearly right, exactly as §5 predicted. The summarizer's win is labels
+  and kinds, not regions.
+- **C and C++ (904 files between them, IoU 0.78 and 0.86) are the rows where the
+  custom summarizer clearly earns its place.** `llama-dspine` is real, dense,
+  macro-heavy C++ and the fallback over-segments it badly (R = 1.68 and 2.21).
+- **Java's R = 4.68 against IoU 0.62** is the shape §5 warned about for a
+  brace-and-modifier language: `signal-cli` is 442 files of small classes, the
+  fallback emits four sections per declaration, and per-item IoU stays low
+  because members nest under their type.
+
+The remaining nine rows are **too small to be evidence**. `ruby`, `lua` and `r`
+have one real file each in `~/code`; `csharp`, `php` and `dart` have only the
+summarizer's own fixtures. They are reported because a table with holes invites
+the reader to assume the missing numbers were good, and they are excluded from
+any claim in either direction. Two of them are worth naming rather than hiding:
+
+- **SQL's label quality is 0.00, and the metric does not apply.** The harness
+  asks whether a label is a bare identifier; a SQL item is labelled `table users`
+  or `view active_users`, because the verb is what distinguishes one from the
+  other and `users` alone would not. This is the same category error the CSS
+  section above records for CSS selectors — a metric defined against
+  declaration languages, applied to a format with a different notion of a name.
+- **Kotlin's IoU 0.18 is a defect, not a tuning problem.** See below.
+
+Two things the batch did **not** fix, both visible in the table above and both
+worth knowing before relying on these formats:
+
+- **Kotlin and Swift report a type but not its members.** `class Foo { fun bar() {} }`
+  yields one `class` item; `bar` is not reported. The recursion that descends
+  into a type body starts at the closing brace rather than the opening one, so
+  the range it walks is empty. This is why Kotlin's IoU is 0.18 and Swift's 0.51
+  while C++'s is 0.86, and why `tests/fixtures/swift/demo.swift` reports 8 items
+  for a file with 12 declarations: the four member `func`s (`distance`, `moveBy`,
+  `speak`, `isVertical`) and the `init` are the ones lost. Every other brace
+  language in the batch recurses correctly — C++, Java, C#, Dart and PHP all
+  report members.
+- **Swift does not skip declaration modifiers**, so `public func f()` and
+  `@MainActor struct S` are not recognised as declarations at all. On the real
+  `openclaw` corpus (571 files, ~5,774 declaration lines by a crude grep) the
+  summarizer reports 1,426 items, and `AboutSettings.swift` — 200 lines with four
+  declarations — reports 3.
+
+These two are recorded as defects rather than explained away as design choices.
+The summarizers' own doc comments promise nested members, and the batch's shared
+scanner gets it right everywhere else.
+
+**A note on reproducing these numbers:** the harness walks with a 20,000-file cap
+of its own, and on a corpus as large as `~/code` it reports `20000 file(s)
+skipped`. Point it at a specific repository (`-t go CLIProxyAPI`) rather than at
+`~/code`, or the file counts — and therefore every metric — vary between runs.
+
 ## Real corpora
 
 Beyond unit tests, the summarizers were run against real corpora:
