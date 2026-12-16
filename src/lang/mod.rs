@@ -28,3 +28,4 @@ pub mod shell;
 pub mod sql;
 pub mod swift;
 pub mod text;
+pub mod yaml;

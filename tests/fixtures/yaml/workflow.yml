@@ -1,0 +1,64 @@
+# A GitHub Actions workflow, the shape measured as the commonest YAML read
+# (26 of 36 YAML reads in the sample were `.github/workflows/*.yml`).
+#
+# It carries the hazards deliberately:
+#   * `on:` is the YAML 1.1 boolean `true`, so a parser renames the key.
+#   * `run: |` and `run: >` bodies hold shell with `#` comments and
+#     `key: value`-shaped lines that must not become items.
+#   * a `${{ }}` expression holds a colon that must not end a key.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: Gate (${{ matrix.system }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: aarch64-darwin
+            runner: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v32
+        with:
+          extra_nix_config: |
+            # this is a comment inside a block scalar, not a YAML comment
+            experimental-features = nix-command flakes
+            substituters = https://cache.nixos.org
+
+      - name: Build
+        run: |
+          # a shell comment inside a block scalar
+          echo "building: the thing"
+          make build
+          cat <<EOF
+          fake_key: fake_value
+          EOF
+
+      - name: Folded summary
+        run: >
+          echo folded: scalar
+          make test
+
+  docs:
+    name: Docs
+    runs-on: ubuntu-latest
+    needs: gate
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build docs
+        run: make docs

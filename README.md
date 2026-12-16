@@ -114,6 +114,7 @@ ci.log (ci-log) 545210 lines, 5 items
 | `ruby` | `.rb` | top-level `def`s, classes, modules, and `require`/`require_relative`/`load`. A class or module body is one item, so its methods are not reported separately |
 | `swift` | `.swift` | imports, `func`, classes, structs, enums, `protocol` as `interface`, `typealias`. A type's members are not reported, and modifiers (`public`, `@MainActor`) are not skipped — see below |
 | `dart` | `.dart` | `import`/`export`/`library`/`part` runs, classes, enums, `typedef`s, functions, and methods and fields nested one level under their class |
+| `yaml` | `.yml`, `.yaml`, content | the document's mapping keys as a tree, cut at a depth chosen per document; sequence entries as `element`, named by their own `name` or `uses`; one `section` per document in a multi-document file, labelled by its `kind` and `name`. Block scalars are data, `on:` stays `on`, and a GitHub Actions workflow reports `github_actions=true` with its `jobs` and `triggers` |
 
 Detection is extension first, then content sniffing, so extension-less logs and
 misnamed files still work.
@@ -1046,6 +1047,7 @@ src/
     ruby.rs       Ruby defs, classes, modules, requires
     swift.rs      Swift funcs, types, protocols
     dart.rs       Dart classes, enums, typedefs
+    yaml.rs       YAML keys as a tree, with block scalars skipped
     text.rs       the fallback: blank-line sections
 examples/
   compare.rs      custom summarizer vs the `text` fallback, per roadmap §4

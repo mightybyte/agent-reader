@@ -1,0 +1,59 @@
+# Every trap this scanner has to survive, in one file.
+#
+# Nothing in this file should produce an item whose label is taken from a value,
+# a comment, or a block-scalar body.
+
+# 1. A quoted key containing the `:` that would otherwise end it.
+"key: with colon": value
+
+# 2. A URL, whose colon must not be read as a key separator.
+homepage: https://example.com/a:b
+
+# 3. A scalar that looks like a boolean in YAML 1.1.
+on: push
+true: a key spelled like a boolean
+
+# 4. `#` inside a quoted scalar is not a comment; `#` after a space is.
+quoted: "a # not a comment"
+unquoted: value # this is a comment
+
+# 5. A block scalar whose body is full of things that look like YAML.
+script: |
+  # a comment in the body
+  key: value
+  another: one
+  - a sequence entry
+  "quoted: key": nope
+
+# 6. A folded scalar with a chomping indicator.
+folded: >-
+  folded text
+  key: not a key
+
+# 7. An indentation indicator, and the chomping sign in either order.
+literal2: |2
+    indented content
+    key: not a key either
+
+# 8. A flow mapping and a flow sequence on one line.
+flow: {a: 1, b: [2, 3]}
+list: [one, two, three]
+
+# 9. A sequence of mappings, where the element content aligns after the dash.
+items:
+  - name: first
+    value: 1
+  - name: second
+    value: 2
+
+# 10. A multi-line plain scalar, which is a value and not a key.
+description: this value
+  continues on the next line
+  and the next
+
+# 11. Anchors, aliases and merge keys.
+defaults: &defaults
+  retries: 3
+merged:
+  <<: *defaults
+  extra: 1

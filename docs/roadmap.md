@@ -717,12 +717,35 @@ openers, and measured now on 712 files the custom summarizer scores IoU 0.92 wit
 R = 1.23 — the best-behaved row of the thirteen, and the one where the summary
 most nearly repeats what the fallback already said.
 
+**YAML landed** after a format survey reversed this table's reasoning. The row
+above ranked it "still later" on read frequency (0.5%, 649 files) and on the
+belief that a top-level-key scan belonged in the fallback. Measurement said
+otherwise on both counts:
+
+- **It is the most-used format the tool did not have.** A 10k-repository study
+  puts `.yml` in **84.1% of repositories** — third most common extension overall
+  and the first that is not Markdown. The local read share is deflated by this
+  corpus being Haskell-heavy (`.hs` is 32.9% of reads here).
+- **The fallback was not merely weak on it; it was wrong.** Of 376 real YAML
+  files, **44 (11.7%) were summarised as Markdown or HTML** — `#` comments read
+  as headings, values read as HTML elements — and 12% collapsed to one item. A
+  CI workflow reported as a web page with `div#swagger-ui` items is the
+  confident-wrong-answer shape the tool exists to remove.
+
+So it did not belong in the fallback: the fallback cannot skip block scalars, and
+that one rule is the difference between reading a workflow and inventing a web
+page. See `src/lang/yaml.rs` for the design and the measured density rule.
+
 Still deferred, on the same reasoning:
 
 | lang | reads | files | why still later |
 | --- | ---: | ---: | --- |
-| YAML | 0.5% | 649 | cheap: top-level-key scan, likely belongs in the fallback |
-| TOML | 0.3% | 141 | section headers `[a.b]` — trivial, likely belongs in the fallback |
+| TOML | 0.3% | 141 | section headers `[a.b]` — trivial, *and the fallback already gets it right*: `[build-system]`, `[project]`, `[tool.pytest.ini_options]` each come out as their own labelled item |
+
+TOML is now the only deferred format, and the survey's conclusion is that it
+should stay that way: it is the one case where measurement *confirmed* the
+fallback rather than overturning it, so a `toml` summarizer would buy item kinds
+and little else.
 
 ## 4. The comparison harness — the thing that compounds
 
@@ -812,8 +835,10 @@ list, which is why it was ranked last; **C/C++**, **Java** and **Swift** have
 large on-disk presence and small read presence, with fallbacks in the 68–80%
 band; **SQL** is 0.3% with a trivial verb-head rule; **CSS** and **HTML** were
 deferred here on frequency and landed as a tree-cut problem instead. All of these
-are now formats. What remains deferred is **YAML** and **TOML**, both cheap
-enough to belong in the fallback rather than as formats.
+are now formats, and **YAML** followed them (see §3 for the measurement that
+reversed its ranking) — it did not belong in the fallback because the fallback
+cannot skip a block scalar. What remains deferred is **TOML**, which the survey
+confirmed the fallback already handles correctly.
 
 ## 6. Sequencing rationale
 

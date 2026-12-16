@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::item::ItemKind;
 use crate::lang::{
-    c, cpp, csharp, ci, css, dart, diff, gha, go, haskell, html, java, javascript, json, kotlin, lua, markdown, nix, php, python, r, ruby, rust, shell, sql, swift, text,
+    c, cpp, csharp, ci, css, dart, diff, gha, go, haskell, html, java, javascript, json, kotlin, lua, markdown, nix, php, python, r, ruby, rust, shell, sql, swift, text, yaml,
 };
 use crate::source::Source;
 use crate::Summary;
@@ -154,6 +154,7 @@ pub fn all() -> Vec<Box<dyn Summarize>> {
         Box::new(ruby::Ruby),
         Box::new(swift::Swift),
         Box::new(dart::Dart),
+        Box::new(yaml::Yaml),
         Box::new(text::Text),
     ]
 }
@@ -238,6 +239,14 @@ pub fn detect_by_exact_path(path: &Path) -> Option<Box<dyn Summarize>> {
         "rb" => Some(Box::new(ruby::Ruby)),
         "swift" => Some(Box::new(swift::Swift)),
         "dart" => Some(Box::new(dart::Dart)),
+        // `.yml`/`.yaml` are unambiguous: the extension is only ever used for
+        // YAML, and a file that carries it is claimed whatever its content. That
+        // is deliberate rather than optimistic — before this, 42 of 376 real
+        // YAML files were summarised as Markdown (their `#` comments read as
+        // headings) and 2 as HTML, which is a *confidently wrong* answer and the
+        // worst shape this tool can give. Claiming the extension makes the
+        // worst case a weak YAML summary instead of a wrong non-YAML one.
+        "yml" | "yaml" => Some(Box::new(yaml::Yaml)),
         _ => None,
     }
 }
@@ -287,6 +296,11 @@ pub fn detect_by_path(path: &Path) -> Option<Box<dyn Summarize>> {
         "rb" => Some(Box::new(ruby::Ruby)),
         "swift" => Some(Box::new(swift::Swift)),
         "dart" => Some(Box::new(dart::Dart)),
+        // Listed here as well as in `detect_by_exact_path` so a directory walk
+        // keeps `.yml`/`.yaml` files. `detect` prefers content sniffing first,
+        // but a YAML file on disk with no other signal is still a file this
+        // build can summarize.
+        "yml" | "yaml" => Some(Box::new(yaml::Yaml)),
         _ => None,
     }
 }
@@ -420,6 +434,14 @@ pub fn detect_by_content(source: &Source) -> Option<Box<dyn Summarize>> {
     }
     if css::looks_like_css(source) {
         return Some(Box::new(css::Css));
+    }
+    // YAML, checked before Markdown for the reason the `.yml` extension now
+    // claims it outright: a YAML file is mostly `#`-comment lines and `key:`
+    // lines, and the Markdown rules read those comments as headings — which is
+    // how 42 real `.yml` files came to be summarised as documents of headings.
+    // After the CSS rule because a stylesheet is the rarer, more specific claim.
+    if yaml::looks_like_yaml(head) {
+        return Some(Box::new(yaml::Yaml));
     }
     if looks_like_markdown(head) {
         return Some(Box::new(markdown::Markdown));
