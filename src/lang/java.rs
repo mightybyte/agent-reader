@@ -96,7 +96,6 @@ struct Head {
     label: String,
     body: Option<usize>,
     end: usize,
-    first_attr: Option<usize>,
 }
 
 enum Scan {
@@ -172,7 +171,6 @@ fn skip_trivia(mb: &[u8], mut i: usize, end: usize) -> usize {
 /// Parse the item whose modifiers start at `p`.
 fn item_head(mb: &[u8], p: usize, end: usize) -> Scan {
     let mut q = p;
-    let mut first_attr: Option<usize> = None;
 
     // Skip annotations: @Foo, @Foo(...), @Foo({ ... }).
     loop {
@@ -183,7 +181,6 @@ fn item_head(mb: &[u8], p: usize, end: usize) -> Scan {
             if word_at(mb, after, end) == b"interface" {
                 break;
             }
-            first_attr.get_or_insert(w);
             // Skip the annotation name.
             let mut j = w + 1;
             while j < end && is_ident_byte(mb[j]) {
@@ -237,7 +234,7 @@ fn item_head(mb: &[u8], p: usize, end: usize) -> Scan {
     if kw.is_empty() && q < end && mb[q] == b'@' {
         let after = skip_spaces(mb, q + 1, end);
         if word_at(mb, after, end) == b"interface" {
-            return handle_type(mb, b"@", skip_spaces(mb, after + 9, end), end, ItemKind::Interface, first_attr);
+            return handle_type(mb, skip_spaces(mb, after + 9, end), end, ItemKind::Interface);
         }
     }
     if kw.is_empty() {
@@ -254,7 +251,6 @@ fn item_head(mb: &[u8], p: usize, end: usize) -> Scan {
                 label: truncate(&name, LABEL_LIMIT),
                 body: None,
                 end: (semi + 1).min(end),
-                first_attr,
             })
         }
         b"import" => {
@@ -265,12 +261,11 @@ fn item_head(mb: &[u8], p: usize, end: usize) -> Scan {
                 label: truncate(&path, LABEL_LIMIT),
                 body: None,
                 end: (semi + 1).min(end),
-                first_attr,
             })
         }
-        b"class" | b"record" => return handle_type(mb, kw, after_kw, end, ItemKind::Class, first_attr),
-        b"interface" => return handle_type(mb, kw, after_kw, end, ItemKind::Interface, first_attr),
-        b"enum" => return handle_type(mb, kw, after_kw, end, ItemKind::Enum, first_attr),
+        b"class" | b"record" => return handle_type(mb, after_kw, end, ItemKind::Class),
+        b"interface" => return handle_type(mb, after_kw, end, ItemKind::Interface),
+        b"enum" => return handle_type(mb, after_kw, end, ItemKind::Enum),
         _ => {
             // A method or field declaration. We need to determine which.
             // Methods have a parameter list `(...)` followed by `{...}` or `;`
@@ -280,30 +275,20 @@ fn item_head(mb: &[u8], p: usize, end: usize) -> Scan {
             // Strategy: find the first `(` at bracket depth 0 — if it's followed
             // (after the `)`) by `{`, `;`, `throws`, or `default`, it's a
             // method. Otherwise it's a field.
-            let term = classify_member(mb, p, end);
-            match term {
-                Some(MemberKind::Method(label, head)) => Scan::Decl(head),
-                Some(MemberKind::Field(label, head)) => Scan::Decl(head),
+            match classify_member(mb, p, end) {
+                Some(head) => Scan::Decl(head),
                 None => Scan::Skip(skip_item(mb, q, end)),
             }
         }
     }
 }
 
-/// What kind of member (method or field) was found.
-enum MemberKind {
-    Method(String, Head),
-    Field(String, Head),
-}
-
 /// Handle a type declaration: class, interface, enum, record, @interface.
 fn handle_type(
     mb: &[u8],
-    kw: &[u8],
     after_kw: usize,
     end: usize,
     kind: ItemKind,
-    first_attr: Option<usize>,
 ) -> Scan {
     let name_at = skip_spaces(mb, after_kw, end);
     let (name, after) = take_ident(mb, name_at, end);
@@ -321,7 +306,6 @@ fn handle_type(
             Term::Semi(_) => None,
         },
         end: term.end_offset(end),
-        first_attr,
     })
 }
 
@@ -329,7 +313,7 @@ fn handle_type(
 ///
 /// A method has `name(...)` followed by `{...}`, `;`, `throws`, or `default`.
 /// A field has `name = ...;` or `name;`.
-fn classify_member(mb: &[u8], p: usize, end: usize) -> Option<MemberKind> {
+fn classify_member(mb: &[u8], p: usize, end: usize) -> Option<Head> {
     // Find the first `(` at depth 0 — that's the parameter list of a method.
     let mut i = p;
     let mut depth = 0i32;
@@ -361,16 +345,15 @@ fn classify_member(mb: &[u8], p: usize, end: usize) -> Option<MemberKind> {
                         label: if name.is_empty() {
                             "<method>".to_owned()
                         } else {
-                            name.clone()
+                            name
                         },
                         body: match &body {
                             Some(Term::Body(open, _)) => Some(*open),
                             _ => None,
                         },
                         end: body.as_ref().map_or(end, |t| t.end_offset(end)),
-                        first_attr: None,
                     };
-                    return Some(MemberKind::Method(name, head));
+                    return Some(head);
                 }
                 depth += 1;
                 i += 1;
@@ -387,9 +370,8 @@ fn classify_member(mb: &[u8], p: usize, end: usize) -> Option<MemberKind> {
                     label,
                     body: None,
                     end: i + 1,
-                    first_attr: None,
                 };
-                return Some(MemberKind::Field(String::new(), head));
+                return Some(head);
             }
             _ => i += 1,
         }

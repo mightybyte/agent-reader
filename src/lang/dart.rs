@@ -331,7 +331,7 @@ fn classify_decl(mb: &[u8], p: usize, end: usize, depth: u16) -> Scan {
                 };
                 let after = skip_spaces(mb, close + 1, end);
                 // Skip optional return type: `async`, `sync*`, `async*`.
-                let mut j = skip_async(mb, after, end);
+                let j = skip_async(mb, after, end);
                 // Optional `=>` expression body or `{...}` block body or `;`.
                 let body_end = match mb.get(j) {
                     Some(b'{') => match bracket_end(mb, j, end) {
