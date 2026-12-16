@@ -157,6 +157,7 @@ pub fn cuts(nodes: &[Node]) -> Vec<Cut> {
 /// strictly less information. `None` is reserved for "there is no structure at
 /// all here", which is the only case where the fallback is the better answer.
 pub fn select_cut(nodes: &[Node]) -> Option<Cut> {
+
     select_from_cuts(&cuts(nodes))
 }
 
@@ -187,6 +188,57 @@ pub fn select_from_cuts(all: &[Cut]) -> Option<Cut> {
         .copied()
         .min_by(cheap_then_shallow)
         .or_else(|| all.iter().copied().max_by_key(|c| c.items))
+}
+
+/// Choose the outline depth subject to a two-sided item bound.
+///
+/// [`select_cut`] minimises cost with no ceiling, which is right for a prose
+/// document: a 783-heading Markdown file legitimately wants a 172-item outline.
+/// It is wrong for a document whose nodes are the whole file. A YAML `ci.yml` of
+/// 157 lines has leaves three levels down, so the unconstrained cost model says
+/// descend — and the result is **68 items, a summary longer than the file it
+/// describes**. The floor matters for the opposite reason: a 30-line Kubernetes
+/// manifest whose two documents wrap everything would otherwise be reported as
+/// the two wrappers alone, with none of the `kind`/`metadata`/`spec` inside them.
+///
+/// So the bounds are a constraint on the search rather than terms in the cost.
+/// Among the cuts inside `[min_items, max_items]` the cheapest wins. When none
+/// fits, the deepest under `max_items` is taken, because a document that is
+/// nothing but keys at one level has no shallower cut to offer and one item
+/// naming the file is worse than its key list.
+pub fn select_cut_bounded(
+    nodes: &[Node],
+    min_items: usize,
+    max_items: usize,
+) -> Option<Cut> {
+    select_from_cuts_bounded(&cuts(nodes), min_items, max_items)
+}
+
+/// [`select_cut_bounded`] among cuts a caller has already computed.
+///
+/// Split out for the same reason [`select_from_cuts`] is: a summarizer that
+/// accumulates its level numbers in a forward pass should be selected among by
+/// one implementation of the rule, not a second copy of it.
+pub fn select_from_cuts_bounded(
+    all: &[Cut],
+    min_items: usize,
+    max_items: usize,
+) -> Option<Cut> {
+    if all.is_empty() {
+        return None;
+    }
+    let ceiling = max_items.max(min_items);
+    all.iter()
+        .filter(|c| c.items >= min_items && c.items <= ceiling)
+        .copied()
+        .min_by(|a, b| a.cost().partial_cmp(&b.cost()).unwrap_or(Ordering::Equal))
+        .or_else(|| {
+            all.iter()
+                .filter(|c| c.items <= ceiling)
+                .max_by_key(|c| c.items)
+                .copied()
+        })
+        .or_else(|| all.iter().copied().next())
 }
 
 #[cfg(test)]

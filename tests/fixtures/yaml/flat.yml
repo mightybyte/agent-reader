@@ -1,0 +1,15 @@
+# A flat mapping: the shape whose key list costs as much as the file itself.
+#
+# This is `FUNDING.yml`-shaped, and it is the case that made the cost model's
+# default (one line per item) wrong: ten keys in thirteen lines summarised by a
+# twelve-line list is a summary longer than the file it describes.
+github: [someone]
+patreon: someone
+open_collective: someone
+ko_fi: someone
+tidelift: someone
+community_bridge: someone
+liberapay: someone
+issuehunt: someone
+otechie: someone
+custom: https://example.com/donate

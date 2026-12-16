@@ -1,0 +1,9 @@
+# A document with no keys at all: a sequence of scalars plus prose comments.
+#
+# The scanner finds no key, so this is handed to the paragraph fallback rather
+# than reported as an empty summary.
+
+A paragraph of prose that is not a sequence entry, so the fallback has something
+to segment on. It exists to prove that a keyless file still gets an answer.
+
+Another paragraph, so there are two sections rather than one.

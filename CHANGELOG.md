@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+
 - **Input formats** — each reporting its own notion of an item, with exact line
   numbers and byte offsets:
   - **Haskell, Rust, Python, TypeScript/JavaScript, Nix, shell, Java, C, C++,
@@ -20,6 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     there is no usable outline.
   - **CSS** — nested rules and at-rules, with adjacent rules sharing a subject
     grouped into one item.
+  - **YAML** — mapping keys as a tree, cut at a depth chosen per document;
+    sequence entries as elements named by their own `name` or `uses`; one
+    section per document in a multi-document file, labelled by its `kind` and
+    `name`. Block scalars (`|`, `>`, `|-`, `>+`, `|2`) are data and are never
+    parsed for keys, which is what had made a CI workflow summarise as a web
+    page with `div#swagger-ui` items; `on:` stays `on` rather than being renamed
+    to `true` by YAML 1.1's boolean rule. A GitHub Actions workflow reports
+    `github_actions=true` with its jobs and triggers.
   - **Diffs and patches** — files, hunks, renames, mode changes and binary
     files, with per-file and per-hunk counts.
   - **JSON and JSONL** — keys, array samples and the key union across a JSONL

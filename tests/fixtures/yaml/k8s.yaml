@@ -1,0 +1,29 @@
+# Kubernetes manifests: several documents in one file, and the multi-document
+# separator is at column 0 only.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  labels:
+    app: gateway
+spec:
+  replicas: 3
+  template:
+    spec:
+      containers:
+        - name: gateway
+          image: example/gateway:1.2.3
+          ports:
+            - containerPort: 8080
+          env:
+            - name: RUST_LOG
+              value: info
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+spec:
+  ports:
+    - port: 80
+      targetPort: 8080
