@@ -17,10 +17,11 @@
 //!
 //! Two consequences worth stating, because both are surprising if unstated:
 //!
-//! * **A span absorbs the whitespace that follows its content** (see the README
-//!   on span extension), so the searched bytes include an item's trailing
-//!   newline and any blank lines after it. A pattern like `\n\n` therefore
-//!   matches most items. That is the span's definition, not a bug here.
+//! * **A span absorbs the whitespace that follows its content** (see
+//!   `docs/usage.md` on span extension), so the searched bytes include an
+//!   item's trailing newline and any blank lines after it. A pattern like
+//!   `\n\n` therefore matches most items. That is the span's definition, not
+//!   a bug here.
 //! * **A deduplicated item is searched in every region it stands for.** A log
 //!   item carrying `(x14)` has one primary span and thirteen repeats; a match in
 //!   any of them keeps the item. Searching only the primary span would drop an

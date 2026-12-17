@@ -1,6 +1,6 @@
 //! Literate Haskell and the other advertised-but-edge extensions.
 //!
-//! `.lhs` is listed in the README's format table as `haskell`. That is only
+//! `.lhs` is listed in the `docs/formats.md` table as `haskell`. That is only
 //! honest if the prose/code distinction is respected, so this file pins what
 //! currently happens and separates the working parts from the defect.
 

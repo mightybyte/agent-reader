@@ -52,7 +52,7 @@ pub struct GithubActions;
 ///
 /// A job log is one of the two shapes [`GithubActions`] detects, not a separate
 /// scanner, so it had no name of its own — yet detection reported
-/// `format = "gha-job"` and the README documented it as a format. The result
+/// `format = "gha-job"` and `docs/formats.md` documents it as a format. The result
 /// was that `agr -t gha-job` said "unknown format" about a format the tool had
 /// just printed in its own output. This type exists so the name is registered
 /// and forceable, which is what `--list-formats` promises about every name it

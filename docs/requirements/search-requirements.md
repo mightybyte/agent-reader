@@ -74,8 +74,9 @@ capability the read model cannot offer, and the design should not accidentally g
 **P4. Position is the ranking.** Results come back in file order. See R4.
 
 **P5. Nothing is silently hidden.** Truncation, filtering, dropped unattributed matches
-and skipped files are all reported with counts. The README already holds the codebase to
-this standard ("a flag that some summarizers silently ignore is worse than no flag");
+and skipped files are all reported with counts. `docs/formats.md` already holds the
+codebase to this standard ("a flag that some summarizers silently ignore is worse than no
+flag");
 search must meet it too.
 
 ---
@@ -97,8 +98,8 @@ invalid UTF-8.
 > Measured: a 34-byte file `module M where\nfoo = "\xff\xfe"\nbar = 2\n` has `bar` at raw
 > byte 26, but Agent Reader reports the `bar` item at bytes `30..37`. Lossy decoding never
 > shortens (each invalid byte becomes a 3-byte U+FFFD), so offsets drift forward after the
-> first invalid byte and `file[start..end]` reads the wrong bytes. The README promises the
-> opposite. See R7.
+> first invalid byte and `file[start..end]` reads the wrong bytes. `docs/usage.md`
+> promises the opposite. See R7.
 
 **R1.3 (MUST)** Attribution is computed from the match span against the summarized items:
 the enclosing item is the **innermost** item whose span contains the match span. "Innermost"
@@ -169,7 +170,7 @@ verbatim, so `has:re:^get` is a content regex and `re:^get` remains a label rege
 > the meaning of existing invocations (`-x re:^get`). Users would get file-content hits
 > where they asked for label hits, with no error. A silent semantic change on an existing
 > flag is worse than an ugly name. `label-re:` SHOULD be added as an explicit alias (MAY),
-> and the wart MUST be documented in `--help` and the README.
+> and the wart MUST be documented in `--help` and `docs/usage.md`.
 
 **R2.4 (MUST NOT)** `-e` MUST NOT accept the full selector language
 (`-e 'kind:error text:foo'`). Selectors and needles have different result cardinality;
@@ -397,8 +398,8 @@ index:
 - `col_bytes` (1-based byte column within `lines[0]`) and `col_chars` (1-based character
   column) — for editors, LSP-shaped consumers, and human output. When the line is not
   valid UTF-8, `col_chars` MUST equal `col_bytes` and this MUST be documented; a
-  character-index implementation silently drifting on unicode is the exact bug class the
-  README documents fixing for extraction.
+  character-index implementation silently drifting on unicode is the exact bug class
+  `docs/usage.md` documents fixing for extraction.
 
 **R7.6 (MUST)** A match at end-of-file (`offset == bytes.len()`, e.g. a zero-width match at
 EOF) MUST be reported with the last line and MUST NOT panic or produce an out-of-range
@@ -459,8 +460,8 @@ The default is **off**: a user typing a needle knows what they typed, and search
 string inside a comment is legitimate and common (finding a TODO, finding a deprecated API
 in haddock). Masking is *added* precision, not a correction.
 
-Important: `--code-only` MUST have defined behavior for **every** format, per the README's
-own standard. Logs have no comment syntax, so every byte is code and the flag is a
+Important: `--code-only` MUST have defined behavior for **every** format, per the standard
+`docs/formats.md` sets for `--failures-only`. Logs have no comment syntax, so every byte is code and the flag is a
 well-defined no-op there — and MUST NOT build a mask; Markdown masks fenced code blocks
 (the code already computes this for heading detection); Haskell uses `Mask::haskell`. A
 match is accepted iff every byte of `match.span` is unmasked, i.e.
@@ -673,7 +674,7 @@ Baselines measured for this document (release build, warm cache):
 | operation | input | time |
 | --- | --- | --- |
 | `Agent Reader -l error` (summarize) | 162 MB / 2.2 M lines | 1.55 s (402 MB peak RSS) |
-| summarize (README claim) | 139 MB / 545 k lines | 0.85 s |
+| summarize (`docs/usage.md` claim) | 139 MB / 545 k lines | 0.85 s |
 | `grep -Fc` literal | 162 MB | 0.06 s |
 | `grep -Ec` regex, literal prefix | 162 MB | 0.16 s |
 | `grep -Ec` regex, no literal prefix | 162 MB | 0.21 s |

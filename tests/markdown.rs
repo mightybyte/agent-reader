@@ -152,9 +152,8 @@ fn setext_heading_span_covers_the_underline() {
     );
 }
 
-/// Headings inside fenced code blocks are not headings. This is the failure the
-/// README calls out: a README full of shell comments would otherwise summarize
-/// to its own examples.
+/// Headings inside fenced code blocks are not headings. A README full of shell
+/// comments would otherwise summarize to its own examples.
 ///
 /// The document has exactly two headings, so the *default* summary takes the
 /// paragraph-segmentation fallback (a two-heading outline is a choice, but the

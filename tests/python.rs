@@ -847,7 +847,7 @@ fn the_python_extensions_are_all_detected() {
 ///
 /// The assertion is on *direction*, not on exact numbers — an assertion on
 /// `IoU = 0.67` would fire on every improvement, which §4 also warns about. The
-/// checked-in numbers live in `README.md`.
+/// checked-in numbers live in `docs/verification.md`.
 #[test]
 fn beats_the_fallback_on_labels_and_kinds() {
     for fixture in ["python/service.py", "python/masking.py", "python/shapes.py"] {
