@@ -214,44 +214,21 @@ Building from source needs Rust 1.85 or newer.
   config. Output is text for reading, JSON for tools, `labels` and `offsets`
   for shell pipelines.
 
-## Why shouldn't I use Agent Reader?
+## Teach your agent to use it
 
-- **It reports declarations, not semantics.** It will not tell you that `foo`
-  calls `bar`. There is no call graph and no cross-file resolution; a summary is
-  a map of one file.
-- **It is not a search tool.** `-s` filters a summary on item content; it is not
-  a replacement for `rg`. If you want every line matching a pattern across a
-  tree, use ripgrep.
-- **Some summarizers are shallower than others.** Kotlin and Swift report a type
-  and not its members yet, and a Swift declaration modifier stops recognition
-  entirely. These are recorded in [design.md](docs/design.md) rather than
-  papered over — the format table says what each summarizer reports.
-- **A few things are deliberately approximate.** Log severity comes from the
-  log's own markers, not from guessing at English; HTML, CSS and Markdown are
-  cut at a depth chosen by a cost model rather than a fixed heading level.
-  Where a decision was a trade, it is written down in
-  [design.md](docs/design.md).
-- **macOS binaries are unsigned**, as above.
+A skill is included, so an agent that supports
+[Agent Skills](https://agentskills.io) picks up `agr` on its own — no prompt
+engineering, no configuration:
 
-## Documentation
+[`.agents/skills/agent-reader/SKILL.md`](.agents/skills/agent-reader/SKILL.md)
 
-| Document | What is in it |
-| --- | --- |
-| [docs/formats.md](docs/formats.md) | Every format, what it reports, and the two cases where the naive answer is wrong: GitHub Actions logs and diffs |
-| [docs/usage.md](docs/usage.md) | The command line, the item model, `--extract`, `-s`, and the small-file passthrough rules |
-| [docs/design.md](docs/design.md) | Why the code is shaped the way it is, and the traps each decision avoids |
-| [docs/verification.md](docs/verification.md) | How each summarizer scores against the fallback, on what corpus, and what the corpus runs found |
-| [docs/development.md](docs/development.md) | Source layout, build, tests, and what CI enforces |
-| [docs/roadmap.md](docs/roadmap.md) | What was built and in what order, ranked by measured read frequency |
-| [docs/format-gap-survey.md](docs/format-gap-survey.md) | What is still missing and why it is ranked where it is |
-| [CHANGELOG.md](CHANGELOG.md) | What changed in each release |
-
-To see it work, run `agr` on itself:
-
-```
-agr README.md            # the outline of this page
-agr --list-formats       # every format and item kind
-```
+It is one page, and it records what actually changes behaviour: the two calls
+to reach for, that the default text output is 7.6× cheaper than `-o json`, that
+any item flag cancels the small-file passthrough, and four traps — uncapped
+output, the Markdown depth cut, `-s` matching across an item's accounting range,
+and `-x` taking a selector rather than a bare word. Copy that directory into
+your project's `.agents/skills/` (or `.claude/skills/`, or `~/.agents/skills/`
+for every project) and it is discovered automatically.
 
 ## License
 
