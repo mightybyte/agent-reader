@@ -139,37 +139,6 @@ The drift is named, attributed to the step that produced it, and the
 informative line in the file. A generic log summarizer leads with that one and
 misses the cause entirely.
 
-### Evidence
-
-Measured on this repository's own files, tokens counted with `cl100k_base`.
-Each row is one `agr FILE` call, which is how a harness would call it; the last
-row sums those calls over `src/`.
-
-| File | Lines | Items | Tokens: whole file | Tokens: summary | Saving |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `src/scan.rs` | 3,028 | 151 | 27,207 | 2,032 | **13.4×** |
-| `src/lang/javascript.rs` | 1,808 | 86 | 16,561 | 1,196 | **13.8×** |
-| `src/lang/gha.rs` | 1,501 | 60 | 13,787 | 861 | **16.0×** |
-| `docs/roadmap.md` | 1,030 | 22 | 15,684 | 331 | **47.4×** |
-| `src/summarize.rs` | 764 | 37 | 8,071 | 571 | **14.1×** |
-| `src/item.rs` | 585 | 26 | 5,124 | 329 | **15.6×** |
-| `docs/verification.md` | 544 | 10 | 8,514 | 141 | **60.4×** |
-| **the whole `src/` tree** (41 files) | 34,690 | 1,859 | 316,939 | 25,466 | **12.4×** |
-
-Where the map is not enough, the saving survives extraction: summary plus
-`classify_failure` out of `src/lang/gha.rs` is 2,012 tokens against 13,787 for
-the file — 6.9× — with the whole function body in hand.
-
-The numbers hold up on corpora that are not this repository. On 882 real shell
-scripts, summaries are **12.0%** of the source bytes against **18.3%** for a
-blank-line fallback; on 2,156 real TypeScript/JavaScript files, **100%** of
-labels are bare identifiers where the fallback's are statement lines; across
-7,029 Markdown files, the outline depth is chosen per document by a cost model,
-which takes the one-item-summary rate from 90.2% to 1.8%.
-
-The measurements, the corpora and the bugs they found are in
-[`docs/verification.md`](docs/verification.md).
-
 ## Install
 
 The crate is `agent-reader` and the binary is `agr`. `agr` was already taken on
@@ -222,10 +191,11 @@ Building from source needs Rust 1.85 or newer.
 
 ## Why should I use Agent Reader?
 
-- **It makes context go further.** 12.4× smaller across this repository's own
-  `src/` tree, 47× on prose, bought *before* a single question is answered. The
-  reader still gets exact line numbers and exact bytes, so nothing is lost but
-  the cost.
+- **It makes context go further.** Across this repository's own `src/` tree,
+  summaries are **92%** fewer tokens than the files they describe; the one item
+  out of `src/scan.rs` above is **97.7%** fewer. That is bought *before* a
+  single question is answered, and the reader still gets exact line numbers and
+  exact bytes, so nothing is lost but the cost.
 - **It reads 28 formats** — Haskell, Rust, Python, TypeScript and JavaScript,
   Java, C, C++, C#, Go, Kotlin, Swift, PHP, Ruby, SQL, Nix, shell, Markdown,
   HTML, CSS, YAML, JSON, diffs and CI logs among them — plus a generic text
