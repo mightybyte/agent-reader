@@ -19,11 +19,26 @@ An agent that reads `src/scan.rs` here — 3,028 lines — spends **27,207 token
 on it, to find one 79-line function. The other 97.7% is ten language maskers and
 577 lines of tests that answered no question anyone asked.
 
-You cannot fix that by reading more carefully, because the model does not know
-what is in the file until it has read it. What it needs first is a **map**: the
-list of what is in the file, with addresses, cheap enough to afford every time.
+Every harness that has tackled this has an answer, and the answers share a
+shape: make the cut somewhere. Keep the first N characters of the output and
+drop the rest. Keep the head and the tail, and mark the middle omitted. Cap a
+read at a couple of thousand lines and hand back an `offset` to page from.
+Spill the whole thing to a file and tell the model to read slices of it later.
 
-That is what `agr` produces, and it pays off in both directions:
+All of those buy a smaller number, and all of them put the cut wherever the
+budget runs out — a byte count, a character count, a token count, a percentage
+of the context window — which has nothing to do with the content. The cut lands
+inside a function as readily as between two, and what arrives still reads like
+a file: a head-only cap stops mid-declaration, a head-and-tail splice stitches
+two regions together behind a marker that says how much is missing but never
+what, and a middle-elided JSON array still parses, so it reads as authoritative.
+Paging out of a spill file has the same defect one round trip at a time — the
+model asks for lines 500–1000 without knowing whether the answer is in them.
+
+`agr` cuts where the file's own structure says to cut. It hands back one entry
+per item, with the exact lines and bytes that item occupies, so the model gets
+a **map** instead of a fragment — and can then buy the one region it wants by
+name. That pays off in both directions:
 
 | The agent… | What it sends to the model | Tokens | vs the whole file |
 | --- | --- | ---: | ---: |
@@ -32,9 +47,9 @@ That is what `agr` produces, and it pays off in both directions:
 | knows the name, and checks the map first | summary, then extract | 2,649 | **10.3×** |
 
 Row one is the ordinary case: 151 items, each with a line range, for 7.5% of
-the tokens. Row two is the best case — the 79-line function and its doc comment,
-nothing else. Row three is what a harness actually does: read the map, then buy
-only the territory.
+the tokens. Row two is the best case — the 79-line function and its doc
+comment, nothing else. Row three is what a harness actually does: read the map,
+then buy only the territory.
 
 The map, for that same file — 178 lines instead of 3,028:
 
