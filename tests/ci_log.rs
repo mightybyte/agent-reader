@@ -243,7 +243,7 @@ fn structured_log_levels_are_recognised() {
 
 /// An `[Error]` or `No such file or directory` that appears **inside quoted
 /// prose** is not a build failure. Treating it as one turns a log full of commit
-/// messages into hundreds of fake errors — a bug the README records as fixed.
+/// messages into hundreds of fake errors — a bug `docs/design.md` records as fixed.
 #[test]
 fn quoted_errors_are_not_diagnostics() {
     let (summary, _) = summarize_default("ci/quoted.log");

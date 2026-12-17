@@ -568,8 +568,8 @@ fn p7_summarization_is_deterministic() {
 
 /// **P8 — Extraction returns exactly the bytes the span addresses.**
 ///
-/// The contract from the README: "pick one item, get back exactly the bytes it
-/// points at". Checked for every item of every fixture through the same code
+/// The contract from `docs/usage.md`: "pick one item, get back exactly the
+/// bytes it points at". Checked for every item of every fixture through the same code
 /// path `agr -x` uses.
 #[test]
 fn p8_extraction_returns_the_span_bytes() {
@@ -750,10 +750,10 @@ fn p10_max_items_truncates_a_prefix_and_reports_it() {
 
 /// **P11 — Every summarizer answers for every input, including garbage.**
 ///
-/// From the README: "Implementations must not panic on malformed input; a
-/// partial summary beats an error." That is a load-bearing promise — `agr` is
-/// pointed at files mid-edit, truncated logs, and random bytes. This drives
-/// hostile inputs through all four summarizers.
+/// A load-bearing promise, from `docs/design.md` ("Tolerant scanning, not
+/// parsing"): implementations must not panic on malformed input, and a partial
+/// summary beats an error. `agr` is pointed at files mid-edit, truncated logs
+/// and random bytes. This drives hostile inputs through every summarizer.
 #[test]
 fn p11_summarizers_never_panic_on_hostile_input() {
     use agent_reader::summarize::{self, SummaryOptions};

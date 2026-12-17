@@ -326,10 +326,10 @@ fn kind_filter_applies_to_actions_logs() {
 
 /// `--failures-only` keeps everything on a format that has no failures.
 ///
-/// The help text says "for other formats everything is kept" and the README
-/// says it is "implemented for every format". It instead retained only
-/// diagnostics, of which a source file has none, so a Rust or diff file
-/// summarized to **zero items**.
+/// The help text says "for other formats everything is kept" and
+/// `docs/formats.md` says it is "implemented for every format". It instead
+/// retained only diagnostics, of which a source file has none, so a Rust or
+/// diff file summarized to **zero items**.
 #[test]
 fn failures_only_keeps_source_formats() {
     for fixture in ["rust/basic.rs", "diff/review.diff", "python/shapes.py"] {

@@ -2,10 +2,11 @@
 //! plus the masking rules that keep comments and literals from inventing
 //! declarations.
 //!
-//! `README.md` promises "modules, pragmas, imports, data/newtype/type/
-//! family/class/instance, functions, signatures, fixities, pattern synonyms,
-//! foreign imports". Each of those has a fixture here; `Basic.hs` exercises
-//! them together and the focused cases pin the individual behaviours.
+//! `docs/formats.md` promises "modules, pragmas, the import section,
+//! data/newtype/type/family/class/instance, functions, signatures, fixities,
+//! pattern synonyms, foreign imports". Each of those has a fixture here;
+//! `Basic.hs` exercises them together and the focused cases pin the individual
+//! behaviours.
 
 mod common;
 
@@ -135,7 +136,7 @@ fn import_forms_are_named_by_module() {
 }
 
 /// Constructors are extracted, and field types and deriving classes are not
-/// mistaken for constructors — the bug the README calls out by name.
+/// mistaken for constructors — a bug `docs/verification.md` records as fixed.
 #[test]
 fn data_constructors_exclude_field_types_and_deriving_classes() {
     let (summary, _) = summarize_default("haskell/Basic.hs");

@@ -77,10 +77,10 @@ impl SummaryOptions {
         // It only means something where items carry a severity. A source file
         // has no "failure" — `--failures-only` on a Rust file used to retain
         // nothing and return an empty summary, contradicting the help text
-        // ("for other formats everything is kept") and the README ("implemented
-        // for every format"). So the filter is a no-op on any summary whose
-        // items are all non-diagnostic, which is the honest reading of a flag
-        // about build failures.
+        // ("for other formats everything is kept") and docs/formats.md
+        // ("implemented for every format"). So the filter is a no-op on any
+        // summary whose items are all non-diagnostic, which is the honest
+        // reading of a flag about build failures.
         if self.failures_only && summary.items.iter().any(|i| i.severity.is_some()) {
             summary.items.retain(|i| {
                 matches!(
