@@ -40,16 +40,16 @@ per item, with the exact lines and bytes that item occupies, so the model gets
 a **map** instead of a fragment — and can then buy the one region it wants by
 name. That pays off in both directions:
 
-| The agent… | What it sends to the model | Tokens | vs the whole file |
+| The agent… | What it sends to the model | Tokens | Reduction vs the whole file |
 | --- | --- | ---: | ---: |
-| **doesn't know what is in the file** | `agr src/scan.rs` — the summary alone | 2,032 | **13.4×** |
-| **knows the name already** | `agr -x heredoc_spec src/scan.rs` — just that item | 617 | **44.1×** |
-| knows the name, and checks the map first | summary, then extract | 2,649 | **10.3×** |
+| **doesn't know what is in the file** | `agr src/scan.rs` — the summary alone | 2,032 | **92.5%** |
+| **knows the name already** | `agr -x heredoc_spec src/scan.rs` — just that item | 617 | **97.7%** |
+| knows the name, and checks the map first | summary, then extract | 2,649 | **90.3%** |
 
-Row one is the ordinary case: 151 items, each with a line range, for 7.5% of
-the tokens. Row two is the best case — the 79-line function and its doc
-comment, nothing else. Row three is what a harness actually does: read the map,
-then buy only the territory.
+Row one is the ordinary case: 151 items, each with a line range, and 2,032
+tokens where the file costs 27,207. Row two is the best case — the 79-line
+function and its doc comment, nothing else. Row three is what a harness
+actually does: read the map, then buy only the territory.
 
 The map, for that same file — 178 lines instead of 3,028:
 
